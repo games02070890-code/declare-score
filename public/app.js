@@ -40,7 +40,7 @@
   function openSetup(mode) {
     setupMode = mode;
     const table = mode === "table";
-    $("setup-title").textContent = table ? "Table screen" : "New game";
+    $("setup-title").textContent = table ? "Big screen mode" : "New game";
     $("setup-table-note").classList.toggle("hidden", !table);
     $("setup-name-wrap").classList.toggle("hidden", table);
     $("setup-scorer-wrap").classList.toggle("hidden", !table);

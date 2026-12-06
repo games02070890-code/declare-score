@@ -14,7 +14,7 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
   <title>Declare Score</title>
-  <link rel="stylesheet" href="/style.css?v=9" />
+  <link rel="stylesheet" href="/style.css?v=10" />
 </head>
 <body>
   <div id="conn" class="conn hidden">Reconnecting…</div>
@@ -57,7 +57,13 @@
         <input id="setup-penalty" type="number" inputmode="numeric" pattern="[0-9]*" min="0" value="80" />
       </label>
       <p class="hint">If the player who declares does not have the lowest points that round, they get this penalty instead of their card points. If they are lowest, they get 0.</p>
-      <label id="setup-scorer-wrap" class="check hidden"><input type="checkbox" id="setup-table-scores" /> <span>Enter scores on this screen<br><small class="muted">Leave off to let the first player who joins enter scores on their phone.</small></span></label>
+      <label id="setup-scorer-wrap" class="hidden">Who types in the scores each round?
+        <select id="setup-scorer">
+          <option value="phone" selected>A player, on their own phone</option>
+          <option value="table">Someone, on this screen</option>
+        </select>
+      </label>
+      <p id="setup-scorer-hint" class="hint hidden">The first player to join will type in the scores on their phone. You can hand this over to anyone later from Menu.</p>
       <button id="btn-create" class="btn primary big">Create</button>
     </div>
   </section>
@@ -183,6 +189,6 @@
   </div>
 
   <script src="/vendor/qrcode.js"></script>
-  <script src="/app.js?v=9"></script>
+  <script src="/app.js?v=10"></script>
 </body>
 </html>

@@ -44,8 +44,18 @@
     $("setup-table-note").classList.toggle("hidden", !table);
     $("setup-name-wrap").classList.toggle("hidden", table);
     $("setup-scorer-wrap").classList.toggle("hidden", !table);
+    updateScorerHint();
     show("setup");
   }
+  function updateScorerHint() {
+    const table = setupMode === "table";
+    const onScreen = $("setup-scorer").value === "table";
+    $("setup-scorer-hint").classList.toggle("hidden", !table);
+    $("setup-scorer-hint").textContent = onScreen
+      ? "This screen will show the score boxes next to the scoreboard. Players can still count their cards on their phones and send the totals here."
+      : "The first player to join will type in the scores on their phone. You can hand this over to anyone later from Menu.";
+  }
+  $("setup-scorer").addEventListener("change", updateScorerHint);
   $("btn-new-game").addEventListener("click", () => openSetup("player"));
   $("btn-new-table").addEventListener("click", () => openSetup("table"));
 
@@ -71,11 +81,12 @@
           penalty: $("setup-penalty").value,
           packs: $("setup-packs").value,
           mode: table ? "table" : "player",
-          tableScores: $("setup-table-scores").checked,
+          tableScores: $("setup-scorer").value === "table",
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not create game");
+      if (table && !data.tableToken) throw new Error("The app is still updating. Wait a minute, then reload the page and try again.");
       session = table
         ? { code: data.code, table: true, tableToken: data.tableToken }
         : { code: data.code, playerId: data.playerId, token: data.token };
@@ -133,9 +144,15 @@
   }
 
   // ---------- connection ----------
+  let watchdog = null;
   function connect(codeOverride) {
     const code = codeOverride || session?.code;
     if (!code) return;
+    clearTimeout(watchdog);
+    const hadState = !!state;
+    watchdog = setTimeout(() => {
+      if (!state && !hadState) toast("Still connecting… if this keeps happening, reload the page.");
+    }, 7000);
     if (ws) { ws.onclose = null; ws.close(); }
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/api/room/${code}/ws`);

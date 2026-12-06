@@ -289,7 +289,7 @@
         const row = document.createElement("label");
         row.className = "row";
         const v = existing ? existing.raw[p.id] : "";
-        row.innerHTML = `<span>${esc(p.name)}</span><input type="number" inputmode="numeric" pattern="[0-9]*" min="0" data-pid="${p.id}" value="${v}" placeholder="0" />`;
+        row.innerHTML = `<span>${esc(p.name)}</span><input type="number" inputmode="numeric" pattern="[0-9]*" min="0" data-pid="${p.id}" value="${v}" placeholder="–" />`;
         row.querySelector("input").addEventListener("input", (e) => { e.target.dataset.auto = "0"; });
         rows.appendChild(row);
       }

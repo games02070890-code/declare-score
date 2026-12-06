@@ -1,0 +1,291 @@
+import { DurableObject } from "cloudflare:workers";
+
+const MAX_PLAYERS = 10;
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function randomCode(len = 5) {
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
+}
+
+function newId() {
+  return crypto.randomUUID().slice(0, 8);
+}
+
+function newToken() {
+  return crypto.randomUUID();
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    // Create a new game room
+    if (url.pathname === "/api/create" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = randomCode();
+        const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
+        const res = await stub.fetch("https://room/init", {
+          method: "POST",
+          body: JSON.stringify({ ...body, code }),
+        });
+        if (res.status === 409) continue; // code already used, try another
+        return res;
+      }
+      return json({ error: "Could not create a room, please try again." }, 500);
+    }
+
+    // Live connection to a room: /api/room/CODE/ws
+    const match = url.pathname.match(/^\/api\/room\/([A-Z0-9]{4,8})\/ws$/);
+    if (match) {
+      const code = match[1];
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
+      return stub.fetch(request);
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      return json({ error: "Not found" }, 404);
+    }
+
+    return env.ASSETS.fetch(request);
+  },
+};
+
+export class Room extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.state = null;
+  }
+
+  async load() {
+    if (!this.state) this.state = (await this.ctx.storage.get("state")) || null;
+    return this.state;
+  }
+
+  async save() {
+    await this.ctx.storage.put("state", this.state);
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/init") {
+      const existing = await this.load();
+      if (existing) return json({ error: "exists" }, 409);
+      const body = await request.json();
+      const hostName = String(body.hostName || "Host").trim().slice(0, 20) || "Host";
+      const rounds = clampRounds(body.rounds);
+      const penalty = clampPenalty(body.penalty);
+      const host = { id: newId(), token: newToken(), name: hostName };
+      this.state = {
+        code: body.code,
+        name: String(body.gameName || "Declare").trim().slice(0, 30) || "Declare",
+        status: "lobby",
+        totalRounds: rounds,
+        penalty,
+        hostId: host.id,
+        players: [host],
+        rounds: [],
+        createdAt: Date.now(),
+      };
+      await this.save();
+      return json({ code: body.code, playerId: host.id, token: host.token });
+    }
+
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("Expected websocket", { status: 426 });
+    }
+
+    const state = await this.load();
+    if (!state) return json({ error: "Room not found" }, 404);
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ playerId: null });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, raw) {
+    const state = await this.load();
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const att = ws.deserializeAttachment() || {};
+    const me = state.players.find((p) => p.id === att.playerId);
+    const isHost = me && me.id === state.hostId;
+    const fail = (error) => ws.send(JSON.stringify({ type: "error", error }));
+
+    switch (msg.type) {
+      case "join": {
+        const name = String(msg.name || "").trim().slice(0, 20);
+        if (!name) return fail("Please enter your name.");
+        if (state.status !== "lobby") return fail("This game has already started.");
+        if (state.players.length >= MAX_PLAYERS) return fail("This game is full (10 players max).");
+        if (state.players.some((p) => p.name.toLowerCase() === name.toLowerCase()))
+          return fail("That name is taken in this game, try another.");
+        const p = { id: newId(), token: newToken(), name };
+        state.players.push(p);
+        ws.serializeAttachment({ playerId: p.id });
+        ws.send(JSON.stringify({ type: "joined", playerId: p.id, token: p.token, code: state.code }));
+        break;
+      }
+      case "rejoin": {
+        const p = state.players.find((x) => x.id === msg.playerId && x.token === msg.token);
+        if (!p) return ws.send(JSON.stringify({ type: "kicked" }));
+        ws.serializeAttachment({ playerId: p.id });
+        ws.send(JSON.stringify({ type: "joined", playerId: p.id, token: p.token, code: state.code }));
+        ws.send(JSON.stringify({ type: "state", state: publicState(state) }));
+        return;
+      }
+      case "start": {
+        if (!isHost) return fail("Only the host can do that.");
+        if (state.players.length < 2) return fail("You need at least 2 players.");
+        state.status = "playing";
+        break;
+      }
+      case "kick": {
+        if (!isHost) return fail("Only the host can do that.");
+        if (state.status !== "lobby") return fail("Players can only be removed before the game starts.");
+        if (msg.playerId === state.hostId) return fail("The host can't remove themselves.");
+        state.players = state.players.filter((p) => p.id !== msg.playerId);
+        for (const s of this.ctx.getWebSockets()) {
+          const a = s.deserializeAttachment() || {};
+          if (a.playerId === msg.playerId) {
+            s.send(JSON.stringify({ type: "kicked" }));
+            s.close(1000, "removed");
+          }
+        }
+        break;
+      }
+      case "makeHost": {
+        if (!isHost) return fail("Only the host can do that.");
+        if (!state.players.some((p) => p.id === msg.playerId)) return fail("Player not found.");
+        state.hostId = msg.playerId;
+        break;
+      }
+      case "saveRound": {
+        if (!isHost) return fail("Only the host can enter scores.");
+        if (state.status !== "playing") return fail("The game is not running.");
+        const index = Number.isInteger(msg.index) ? msg.index : state.rounds.length;
+        if (index < 0 || index > state.rounds.length || index >= state.totalRounds)
+          return fail("Invalid round.");
+        const round = buildRound(state, msg.points, msg.declarer);
+        if (round.error) return fail(round.error);
+        state.rounds[index] = round;
+        if (state.rounds.length >= state.totalRounds) state.status = "finished";
+        break;
+      }
+      case "editRound": {
+        // allows fixing a round after the game finished
+        if (!isHost) return fail("Only the host can enter scores.");
+        const index = msg.index;
+        if (!Number.isInteger(index) || index < 0 || index >= state.rounds.length) return fail("Invalid round.");
+        const round = buildRound(state, msg.points, msg.declarer);
+        if (round.error) return fail(round.error);
+        state.rounds[index] = round;
+        break;
+      }
+      case "rematch": {
+        if (!isHost) return fail("Only the host can do that.");
+        state.rounds = [];
+        state.status = "playing";
+        if (msg.totalRounds) state.totalRounds = clampRounds(msg.totalRounds);
+        break;
+      }
+      case "ping":
+        return ws.send(JSON.stringify({ type: "pong" }));
+      default:
+        return;
+    }
+
+    await this.save();
+    this.broadcast();
+  }
+
+  async webSocketClose(ws, code) {
+    try {
+      ws.close(code, "closing");
+    } catch {}
+  }
+
+  broadcast() {
+    const payload = JSON.stringify({ type: "state", state: publicState(this.state) });
+    for (const s of this.ctx.getWebSockets()) {
+      const a = s.deserializeAttachment() || {};
+      if (!a.playerId) continue;
+      try {
+        s.send(payload);
+      } catch {}
+    }
+  }
+}
+
+function clampRounds(n) {
+  n = parseInt(n, 10);
+  if (!Number.isFinite(n) || n < 5) n = 5;
+  n = Math.min(100, Math.round(n / 5) * 5);
+  return n;
+}
+
+function clampPenalty(n) {
+  n = parseInt(n, 10);
+  if (!Number.isFinite(n) || n < 0) n = 80;
+  return Math.min(1000, n);
+}
+
+// points: { playerId: number } card points each player held this round
+// declarer: playerId of the person who declared (optional)
+function buildRound(state, points, declarer) {
+  const raw = {};
+  for (const p of state.players) {
+    const v = Number(points?.[p.id]);
+    if (!Number.isFinite(v) || v < 0) return { error: `Enter points for ${p.name}.` };
+    raw[p.id] = Math.round(v);
+  }
+  const final = { ...raw };
+  let result = null;
+  if (declarer && raw[declarer] !== undefined) {
+    const others = state.players.filter((p) => p.id !== declarer).map((p) => raw[p.id]);
+    const lowestOther = Math.min(...others);
+    if (raw[declarer] < lowestOther) {
+      final[declarer] = 0;
+      result = "won";
+    } else {
+      final[declarer] = state.penalty;
+      result = "wrong";
+    }
+  }
+  return { raw, final, declarer: declarer || null, result, at: Date.now() };
+}
+
+function publicState(state) {
+  const totals = {};
+  for (const p of state.players) totals[p.id] = 0;
+  for (const r of state.rounds) {
+    for (const [id, v] of Object.entries(r.final)) if (id in totals) totals[id] += v;
+  }
+  return {
+    code: state.code,
+    name: state.name,
+    status: state.status,
+    totalRounds: state.totalRounds,
+    penalty: state.penalty,
+    hostId: state.hostId,
+    maxPlayers: MAX_PLAYERS,
+    players: state.players.map((p) => ({ id: p.id, name: p.name })),
+    rounds: state.rounds,
+    totals,
+  };
+}

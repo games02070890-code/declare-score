@@ -1,0 +1,402 @@
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const STORE = "declare.session";
+  const NAME = "declare.name";
+
+  let session = load(STORE); // { code, playerId, token }
+  let state = null;
+  let ws = null;
+  let retry = 0;
+  let pendingJoin = null; // { code, name }
+  let editIndex = null; // round index being edited
+  let showTable = false;
+
+  function load(k) {
+    try { return JSON.parse(localStorage.getItem(k)); } catch { return null; }
+  }
+  function store(k, v) {
+    try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {}
+  }
+
+  // ---------- screens ----------
+  const screens = ["home", "setup", "join", "lobby", "game"];
+  function show(name) {
+    for (const s of screens) $("screen-" + s).classList.toggle("hidden", s !== name);
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll("[data-go]").forEach((b) =>
+    b.addEventListener("click", () => show(b.dataset.go))
+  );
+
+  function toast(text) {
+    const t = $("toast");
+    t.textContent = text;
+    t.classList.remove("hidden");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => t.classList.add("hidden"), 3000);
+  }
+
+  const savedName = load(NAME) || "";
+  $("setup-name").value = savedName;
+  $("join-name").value = savedName;
+
+  // ---------- create ----------
+  $("btn-create").addEventListener("click", async () => {
+    const hostName = $("setup-name").value.trim();
+    if (!hostName) return toast("Enter your name");
+    store(NAME, hostName);
+    $("btn-create").disabled = true;
+    try {
+      const res = await fetch("/api/create", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          hostName,
+          gameName: $("setup-game").value.trim(),
+          rounds: $("setup-rounds").value,
+          penalty: $("setup-penalty").value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not create game");
+      session = { code: data.code, playerId: data.playerId, token: data.token };
+      store(STORE, session);
+      connect();
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      $("btn-create").disabled = false;
+    }
+  });
+
+  // ---------- join ----------
+  $("join-code").addEventListener("input", (e) => {
+    e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  });
+  $("btn-join").addEventListener("click", () => {
+    const code = $("join-code").value.trim().toUpperCase();
+    const name = $("join-name").value.trim();
+    if (code.length < 4) return toast("Enter the game code");
+    if (!name) return toast("Enter your name");
+    store(NAME, name);
+    session = null;
+    store(STORE, null);
+    pendingJoin = { code, name };
+    connect(code);
+  });
+
+  // ---------- rejoin ----------
+  if (session) $("btn-rejoin").classList.remove("hidden");
+  $("btn-rejoin").addEventListener("click", () => connect());
+
+  document.querySelectorAll(".btn-leave").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (!confirmLeave()) return;
+      leave();
+    })
+  );
+  function confirmLeave() {
+    if (state && state.hostId === session?.playerId && state.status !== "finished") {
+      return window.confirm("You are the host. Hand hosting to someone else first, or the scores can't be updated. Leave anyway?");
+    }
+    return window.confirm("Leave this game?");
+  }
+  function leave() {
+    session = null;
+    state = null;
+    store(STORE, null);
+    if (ws) { ws.onclose = null; ws.close(); ws = null; }
+    $("sheet").classList.add("hidden");
+    $("conn").classList.add("hidden");
+    $("btn-rejoin").classList.add("hidden");
+    show("home");
+  }
+
+  // ---------- connection ----------
+  function connect(codeOverride) {
+    const code = codeOverride || session?.code;
+    if (!code) return;
+    if (ws) { ws.onclose = null; ws.close(); }
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${proto}://${location.host}/api/room/${code}/ws`);
+
+    ws.onopen = () => {
+      retry = 0;
+      $("conn").classList.add("hidden");
+      if (pendingJoin) {
+        ws.send(JSON.stringify({ type: "join", name: pendingJoin.name }));
+      } else if (session) {
+        ws.send(JSON.stringify({ type: "rejoin", playerId: session.playerId, token: session.token }));
+      }
+    };
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "joined") {
+        session = { code: msg.code, playerId: msg.playerId, token: msg.token };
+        store(STORE, session);
+        pendingJoin = null;
+      } else if (msg.type === "state") {
+        state = msg.state;
+        render();
+      } else if (msg.type === "error") {
+        toast(msg.error);
+        if (pendingJoin) { pendingJoin = null; ws.onclose = null; ws.close(); ws = null; }
+      } else if (msg.type === "kicked") {
+        toast("You are no longer in this game");
+        leave();
+      }
+    };
+
+    ws.onclose = (ev) => {
+      if (pendingJoin) {
+        pendingJoin = null;
+        toast("Game not found. Check the code.");
+        return;
+      }
+      if (!session) return;
+      $("conn").classList.remove("hidden");
+      retry = Math.min(retry + 1, 6);
+      setTimeout(() => connect(), 500 * retry);
+    };
+  }
+
+  function send(obj) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+    else toast("Not connected, trying again…");
+  }
+
+  // keep the connection warm on phones that sleep
+  setInterval(() => { if (ws && ws.readyState === 1) ws.send('{"type":"ping"}'); }, 25000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && session && (!ws || ws.readyState > 1)) connect();
+  });
+
+  // ---------- render ----------
+  const nameOf = (id) => state.players.find((p) => p.id === id)?.name || "?";
+  const amHost = () => state && session && state.hostId === session.playerId;
+
+  function joinUrl() {
+    return `${location.origin}/?join=${state.code}`;
+  }
+  function qrSvg(text, cell) {
+    const qr = qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    return qr.createSvgTag({ cellSize: cell, margin: 2, scalable: true });
+  }
+
+  function render() {
+    if (!state) return;
+    if (state.status === "lobby") renderLobby();
+    else renderGame();
+    renderSheet();
+  }
+
+  function renderLobby() {
+    show("lobby");
+    $("lobby-game").textContent = state.name;
+    $("lobby-code").textContent = state.code;
+    if ($("lobby-qr").dataset.code !== state.code) {
+      $("lobby-qr").innerHTML = qrSvg(joinUrl(), 6);
+      $("lobby-qr").dataset.code = state.code;
+    }
+    $("lobby-count").textContent = `${state.players.length} / ${state.maxPlayers}`;
+    const ul = $("lobby-players");
+    ul.innerHTML = "";
+    for (const p of state.players) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${esc(p.name)}${p.id === state.hostId ? ' <em class="tag">host</em>' : ""}${p.id === session.playerId ? ' <em class="tag me">you</em>' : ""}</span>`;
+      if (amHost() && p.id !== state.hostId) {
+        const b = document.createElement("button");
+        b.className = "btn ghost small";
+        b.textContent = "Remove";
+        b.onclick = () => { if (confirm(`Remove ${p.name}?`)) send({ type: "kick", playerId: p.id }); };
+        li.appendChild(b);
+      }
+      ul.appendChild(li);
+    }
+    $("btn-start").classList.toggle("hidden", !amHost());
+    $("lobby-wait").classList.toggle("hidden", amHost());
+  }
+
+  $("btn-start").addEventListener("click", () => send({ type: "start" }));
+
+  function renderGame() {
+    show("game");
+    const done = state.rounds.length;
+    const finished = state.status === "finished";
+    $("game-title").textContent = state.name;
+    $("game-sub").textContent = finished
+      ? `Finished · ${state.totalRounds} rounds · code ${state.code}`
+      : `Round ${Math.min(done + 1, state.totalRounds)} of ${state.totalRounds} · code ${state.code}${amHost() ? " · you are host" : " · host: " + nameOf(state.hostId)}`;
+
+    // entry panel (host only)
+    const showEntry = amHost() && (!finished || editIndex !== null);
+    $("panel-entry").classList.toggle("hidden", !showEntry);
+    document.querySelector(".game-grid").classList.toggle("with-entry", showEntry);
+    if (showEntry) renderEntry();
+
+    // scoreboard
+    const ranked = [...state.players].sort((a, b) => state.totals[a.id] - state.totals[b.id]);
+    const best = ranked.length ? state.totals[ranked[0].id] : 0;
+    const board = $("board");
+    board.innerHTML = "";
+    ranked.forEach((p) => {
+      const li = document.createElement("li");
+      const lead = state.totals[p.id] === best && done > 0;
+      li.className = lead ? "lead" : "";
+      li.innerHTML = `<span class="pname">${esc(p.name)}${p.id === session.playerId ? ' <em class="tag me">you</em>' : ""}</span><span class="pts">${state.totals[p.id]}</span>`;
+      board.appendChild(li);
+    });
+
+    const w = $("winner");
+    if (finished) {
+      const winners = ranked.filter((p) => state.totals[p.id] === best).map((p) => p.name);
+      w.innerHTML = `<div class="small muted">Winner${winners.length > 1 ? "s" : ""}</div><div class="wname">${esc(winners.join(" & "))}</div><div class="small muted">${best} points</div>`;
+      w.classList.remove("hidden");
+    } else w.classList.add("hidden");
+
+    $("finish-actions").classList.toggle("hidden", !finished);
+    $("btn-rematch").classList.toggle("hidden", !amHost());
+
+    $("table-wrap").classList.toggle("hidden", !showTable);
+    $("btn-toggle-table").textContent = showTable ? "Hide round by round" : "Show round by round";
+    if (showTable) renderTable();
+  }
+
+  function renderEntry() {
+    const finished = state.status === "finished";
+    const idx = editIndex !== null ? editIndex : state.rounds.length;
+    const existing = state.rounds[idx];
+    $("entry-title").textContent = editIndex !== null ? `Editing round ${idx + 1}` : `Round ${idx + 1}`;
+
+    const sel = $("entry-declarer");
+    const key = state.players.map((p) => p.id).join(",") + "|" + idx;
+    if (sel.dataset.key !== key) {
+      sel.innerHTML = `<option value="">Nobody</option>` +
+        state.players.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+      sel.value = existing?.declarer || "";
+      const rows = $("entry-rows");
+      rows.innerHTML = "";
+      for (const p of state.players) {
+        const row = document.createElement("label");
+        row.className = "row";
+        const v = existing ? existing.raw[p.id] : "";
+        row.innerHTML = `<span>${esc(p.name)}</span><input type="number" inputmode="numeric" min="0" data-pid="${p.id}" value="${v}" placeholder="0" />`;
+        rows.appendChild(row);
+      }
+      sel.dataset.key = key;
+    }
+    $("btn-save-round").textContent = editIndex !== null ? "Save changes" : "Save round";
+    $("btn-edit-last").textContent = editIndex !== null ? "Cancel edit" : "Edit last round";
+    $("btn-edit-last").classList.toggle("hidden", editIndex === null && state.rounds.length === 0);
+  }
+
+  $("btn-save-round").addEventListener("click", () => {
+    const points = {};
+    let missing = null;
+    document.querySelectorAll("#entry-rows input").forEach((i) => {
+      if (i.value === "" && !missing) missing = i;
+      points[i.dataset.pid] = i.value === "" ? NaN : Number(i.value);
+    });
+    if (missing) { missing.focus(); return toast("Enter points for every player (0 is fine)"); }
+    const declarer = $("entry-declarer").value || null;
+    if (editIndex !== null) {
+      send({ type: state.status === "finished" ? "editRound" : "saveRound", index: editIndex, points, declarer });
+      editIndex = null;
+    } else {
+      send({ type: "saveRound", points, declarer });
+    }
+    $("entry-declarer").dataset.key = ""; // reset form for next round
+  });
+
+  $("btn-edit-last").addEventListener("click", () => {
+    if (editIndex !== null) editIndex = null;
+    else if (state.rounds.length) editIndex = state.rounds.length - 1;
+    $("entry-declarer").dataset.key = "";
+    render();
+  });
+
+  $("btn-toggle-table").addEventListener("click", () => { showTable = !showTable; render(); });
+
+  function renderTable() {
+    const ps = state.players;
+    let html = `<table><thead><tr><th>#</th>${ps.map((p) => `<th>${esc(p.name)}</th>`).join("")}</tr></thead><tbody>`;
+    state.rounds.forEach((r, i) => {
+      html += `<tr><td>${i + 1}</td>${ps.map((p) => {
+        let cls = "";
+        if (r.declarer === p.id) cls = r.result === "won" ? "decl-ok" : "decl-bad";
+        return `<td class="${cls}">${r.final[p.id] ?? ""}</td>`;
+      }).join("")}</tr>`;
+    });
+    html += `</tbody><tfoot><tr><td>Σ</td>${ps.map((p) => `<td>${state.totals[p.id]}</td>`).join("")}</tr></tfoot></table>`;
+    html += `<p class="small muted">Green: declared and lowest (0). Red: wrong declare (${state.penalty} penalty).</p>`;
+    $("table-wrap").innerHTML = html;
+  }
+
+  $("btn-rematch").addEventListener("click", () => {
+    if (confirm("Start a new game with the same players?")) send({ type: "rematch" });
+  });
+
+  $("btn-share").addEventListener("click", async () => {
+    const ranked = [...state.players].sort((a, b) => state.totals[a.id] - state.totals[b.id]);
+    const text = `${state.name}, ${state.totalRounds} rounds\n` +
+      ranked.map((p, i) => `${i + 1}. ${p.name}: ${state.totals[p.id]}`).join("\n");
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else { await navigator.clipboard.writeText(text); toast("Results copied"); }
+    } catch {}
+  });
+
+  // ---------- menu sheet ----------
+  $("btn-menu").addEventListener("click", () => $("sheet").classList.remove("hidden"));
+  $("btn-sheet-close").addEventListener("click", () => $("sheet").classList.add("hidden"));
+  $("sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") $("sheet").classList.add("hidden"); });
+
+  function renderSheet() {
+    $("sheet-code").textContent = state.code;
+    if ($("sheet-qr").dataset.code !== state.code) {
+      $("sheet-qr").innerHTML = qrSvg(joinUrl(), 4);
+      $("sheet-qr").dataset.code = state.code;
+    }
+    $("sheet-host").classList.toggle("hidden", !amHost());
+    const ul = $("sheet-players");
+    ul.innerHTML = "";
+    for (const p of state.players) {
+      if (p.id === state.hostId) continue;
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${esc(p.name)}</span>`;
+      const b = document.createElement("button");
+      b.className = "btn small";
+      b.textContent = "Make host";
+      b.onclick = () => {
+        if (confirm(`Make ${p.name} the host? Only they will be able to enter scores.`)) {
+          send({ type: "makeHost", playerId: p.id });
+          $("sheet").classList.add("hidden");
+        }
+      };
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  // ---------- start ----------
+  const params = new URLSearchParams(location.search);
+  const joinCode = params.get("join");
+  if (joinCode) {
+    history.replaceState(null, "", "/");
+    if (session && session.code === joinCode.toUpperCase()) connect();
+    else {
+      $("join-code").value = joinCode.toUpperCase();
+      show("join");
+      (savedName ? $("btn-join") : $("join-name")).focus();
+    }
+  } else if (session) {
+    connect();
+  }
+})();

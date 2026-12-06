@@ -250,3 +250,10 @@ td.decl-bad { color: var(--bad); font-weight: 700; }
   .small-side .qr { grid-row: 1 / span 3; width: 150px; margin: 0; }
   .small-side .d-last { border-top: 0; padding-top: 8px; }
 }
+
+.left-wrap { border-top: 1px dashed var(--line); padding-top: 10px; }
+.left-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.left-list li { display: flex; justify-content: space-between; align-items: center; min-height: 40px; color: var(--muted); padding: 0 4px; }
+.left-list .pts { font-weight: 700; font-variant-numeric: tabular-nums; }
+th.gone, td.gone { color: var(--muted); opacity: 0.6; }
+.d-left { margin-top: 14px; color: var(--muted); font-size: clamp(15px, 2.2vmin, 24px); }

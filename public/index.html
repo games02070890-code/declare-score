@@ -14,7 +14,7 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
   <title>Declare Score</title>
-  <link rel="stylesheet" href="/style.css?v=10" />
+  <link rel="stylesheet" href="/style.css?v=12" />
 </head>
 <body>
   <div id="conn" class="conn hidden">Reconnecting…</div>
@@ -127,6 +127,10 @@
         <div id="winner" class="winner hidden"></div>
         <h3>Scoreboard</h3>
         <ol id="board" class="board"></ol>
+        <div id="left-wrap" class="left-wrap hidden">
+          <div class="small muted">Left the game, final scores kept</div>
+          <ul id="left-list" class="left-list"></ul>
+        </div>
         <button id="btn-toggle-table" class="btn ghost small">Show round by round</button>
         <div id="table-wrap" class="table-wrap hidden"></div>
         <div id="finish-actions" class="hidden">
@@ -180,7 +184,7 @@
         <button class="btn small" id="btn-copy-watch">Copy link</button>
       </div>
       <div id="sheet-host" class="hidden">
-        <p class="muted small">Hand over hosting to</p>
+        <p class="muted small">Players (hand over scoring, or remove someone who left)</p>
         <ul id="sheet-players" class="list"></ul>
       </div>
       <button class="btn ghost btn-leave">Leave game</button>
@@ -189,6 +193,6 @@
   </div>
 
   <script src="/vendor/qrcode.js"></script>
-  <script src="/app.js?v=10"></script>
+  <script src="/app.js?v=12"></script>
 </body>
 </html>

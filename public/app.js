@@ -126,12 +126,15 @@
     })
   );
   function confirmLeave() {
+    if (isScreen()) return window.confirm("Close the scoreboard on this screen? The game carries on for the players.");
     if (state && amHost() && state.status !== "finished") {
-      return window.confirm("You are the host. Hand hosting to someone else first, or the scores can't be updated. Leave anyway?");
+      const next = state.hasTable ? "the table screen" : (state.players.find((p) => p.id !== session.playerId)?.name || "another player");
+      return window.confirm(`Leave this game? You are entering the scores, so that job will pass to ${next}.`);
     }
-    return window.confirm("Leave this game?");
+    return window.confirm("Leave this game? Your name will be removed from the players list.");
   }
   function leave() {
+    if (session?.playerId && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "leave" }));
     session = null;
     state = null;
     store(STORE, null);
@@ -301,6 +304,11 @@
       board.appendChild(li);
     });
 
+    const lefts = state.leftPlayers || [];
+    $("left-wrap").classList.toggle("hidden", !lefts.length);
+    $("left-list").innerHTML = lefts.map((p) =>
+      `<li><span>${esc(p.name)} <span class="muted small">after ${p.rounds} round${p.rounds === 1 ? "" : "s"}</span></span><span class="pts">${p.total}</span></li>`).join("");
+
     const w = $("winner");
     if (finished) {
       const winners = ranked.filter((p) => state.totals[p.id] === best).map((p) => p.name);
@@ -385,16 +393,19 @@
   $("btn-toggle-table").addEventListener("click", () => { showTable = !showTable; render(); });
 
   function renderTable() {
-    const ps = state.players;
-    let html = `<table><thead><tr><th>#</th>${ps.map((p) => `<th>${esc(p.name)}</th>`).join("")}</tr></thead><tbody>`;
+    const lefts = state.leftPlayers || [];
+    const ps = [...state.players, ...lefts];
+    const totalOf = (p) => (p.id in state.totals ? state.totals[p.id] : p.total);
+    let html = `<table><thead><tr><th>#</th>${ps.map((p) => `<th class="${p.rounds !== undefined ? "gone" : ""}">${esc(p.name)}</th>`).join("")}</tr></thead><tbody>`;
     state.rounds.forEach((r, i) => {
       html += `<tr><td>${i + 1}</td>${ps.map((p) => {
         let cls = "";
         if (r.declarer === p.id) cls = r.result === "won" ? "decl-ok" : "decl-bad";
-        return `<td class="${cls}">${r.final[p.id] ?? ""}</td>`;
+        if (p.rounds !== undefined) cls += " gone";
+        return `<td class="${cls}">${r.final[p.id] ?? "–"}</td>`;
       }).join("")}</tr>`;
     });
-    html += `</tbody><tfoot><tr><td>Σ</td>${ps.map((p) => `<td>${state.totals[p.id]}</td>`).join("")}</tr></tfoot></table>`;
+    html += `</tbody><tfoot><tr><td>Σ</td>${ps.map((p) => `<td class="${p.rounds !== undefined ? "gone" : ""}">${totalOf(p)}</td>`).join("")}</tr></tfoot></table>`;
     html += `<p class="small muted">Green: declared and lowest (0). Red: wrong declare (${state.penalty} penalty).</p>`;
     $("table-wrap").innerHTML = html;
   }
@@ -448,6 +459,15 @@
         }
       };
       li.appendChild(b);
+      if (p.id !== "table") {
+        const r = document.createElement("button");
+        r.className = "btn ghost small";
+        r.textContent = "Remove";
+        r.onclick = () => {
+          if (confirm(`Remove ${p.name} from the game?`)) { send({ type: "kick", playerId: p.id }); $("sheet").classList.add("hidden"); }
+        };
+        li.appendChild(r);
+      }
       ul.appendChild(li);
     }
   }
@@ -575,6 +595,8 @@
       const d = last ? last.final[p.id] : null;
       return `<li class="${state.totals[p.id] === best && done ? "lead" : ""}"><span class="pname">${esc(p.name)}</span><span class="pts">${state.totals[p.id]}${d != null ? `<span class="delta">+${d}</span>` : ""}</span></li>`;
     }).join("") + `</ol>`;
+    const lefts = state.leftPlayers || [];
+    if (lefts.length) html += `<div class="d-left">Left the game: ${lefts.map((p) => `${esc(p.name)} ${p.total} (after ${p.rounds} rounds)`).join(" · ")}</div>`;
     main.innerHTML = html;
     let lastTxt = "No rounds played yet.";
     if (last) {

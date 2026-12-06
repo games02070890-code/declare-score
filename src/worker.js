@@ -159,9 +159,9 @@ export class Room extends DurableObject {
         if (!name) return fail("Please enter your name.");
         if (state.status !== "lobby") return fail("This game has already started.");
         const limit = state.maxPlayers || 10;
-        if (state.players.length >= limit)
+        if (active(state).length >= limit)
           return fail(`This game is full (${limit} players max with ${state.packs === 1 ? "1 pack" : "2 packs"}).`);
-        if (state.players.some((p) => p.name.toLowerCase() === name.toLowerCase()))
+        if (active(state).some((p) => p.name.toLowerCase() === name.toLowerCase()))
           return fail("That name is taken in this game, try another.");
         const p = { id: newId(), token: newToken(), name };
         state.players.push(p);
@@ -171,7 +171,7 @@ export class Room extends DurableObject {
         break;
       }
       case "rejoin": {
-        const p = state.players.find((x) => x.id === msg.playerId && x.token === msg.token);
+        const p = state.players.find((x) => x.id === msg.playerId && x.token === msg.token && !x.left);
         if (!p) return ws.send(JSON.stringify({ type: "kicked" }));
         ws.serializeAttachment({ playerId: p.id });
         ws.send(JSON.stringify({ type: "joined", playerId: p.id, token: p.token, code: state.code }));
@@ -192,16 +192,15 @@ export class Room extends DurableObject {
       }
       case "start": {
         if (!isHost) return fail("Only the host can do that.");
-        if (state.players.length < 2) return fail("You need at least 2 players.");
-        if (!state.hostId) state.hostId = state.players[0].id;
+        if (active(state).length < 2) return fail("You need at least 2 players.");
+        if (!state.hostId) state.hostId = active(state)[0].id;
         state.status = "playing";
         break;
       }
       case "kick": {
         if (!isHost) return fail("Only the host can do that.");
-        if (state.status !== "lobby") return fail("Players can only be removed before the game starts.");
         if (msg.playerId === state.hostId) return fail("The host can't remove themselves.");
-        state.players = state.players.filter((p) => p.id !== msg.playerId);
+        removePlayer(state, msg.playerId);
         for (const s of this.ctx.getWebSockets()) {
           const a = s.deserializeAttachment() || {};
           if (a.playerId === msg.playerId) {
@@ -211,11 +210,18 @@ export class Room extends DurableObject {
         }
         break;
       }
+      case "leave": {
+        if (!me) return;
+        removePlayer(state, me.id);
+        ws.serializeAttachment({});
+        try { ws.close(1000, "left"); } catch {}
+        break;
+      }
       case "makeHost": {
         if (!isHost) return fail("Only the host can do that.");
         if (msg.playerId === "table") {
           if (!state.tableToken) return fail("There is no table screen in this game.");
-        } else if (!state.players.some((p) => p.id === msg.playerId)) return fail("Player not found.");
+        } else if (!active(state).some((p) => p.id === msg.playerId)) return fail("Player not found.");
         state.hostId = msg.playerId;
         break;
       }
@@ -288,6 +294,26 @@ export class Room extends DurableObject {
   }
 }
 
+function active(state) {
+  return state.players.filter((p) => !p.left);
+}
+
+// remove a player: gone completely before the game starts, hidden from then on (past rounds keep their history)
+function removePlayer(state, id) {
+  const p = state.players.find((x) => x.id === id);
+  if (!p) return;
+  if (state.status === "lobby") state.players = state.players.filter((x) => x.id !== id);
+  else {
+    p.left = true;
+    p.leftAfter = state.rounds.length; // rounds they played
+  }
+  if (state.pending) delete state.pending[id];
+  if (state.hostId === id) {
+    const next = active(state)[0];
+    state.hostId = state.tableToken ? "table" : next ? next.id : null;
+  }
+}
+
 function clampRounds(n) {
   n = parseInt(n, 10);
   if (!Number.isFinite(n) || n < 5) n = 5;
@@ -305,7 +331,7 @@ function clampPenalty(n) {
 // declarer: playerId of the person who declared (optional)
 function buildRound(state, points, declarer) {
   const raw = {};
-  for (const p of state.players) {
+  for (const p of active(state)) {
     const v = Number(points?.[p.id]);
     if (!Number.isFinite(v) || v < 0) return { error: `Enter points for ${p.name}.` };
     raw[p.id] = Math.round(v);
@@ -313,7 +339,7 @@ function buildRound(state, points, declarer) {
   const final = { ...raw };
   let result = null;
   if (declarer && raw[declarer] !== undefined) {
-    const others = state.players.filter((p) => p.id !== declarer).map((p) => raw[p.id]);
+    const others = active(state).filter((p) => p.id !== declarer).map((p) => raw[p.id]);
     const lowestOther = Math.min(...others);
     if (raw[declarer] < lowestOther) {
       final[declarer] = 0;
@@ -328,10 +354,15 @@ function buildRound(state, points, declarer) {
 
 function publicState(state) {
   const totals = {};
-  for (const p of state.players) totals[p.id] = 0;
+  const all = {};
+  for (const p of state.players) all[p.id] = 0;
   for (const r of state.rounds) {
-    for (const [id, v] of Object.entries(r.final)) if (id in totals) totals[id] += v;
+    for (const [id, v] of Object.entries(r.final)) if (id in all) all[id] += v;
   }
+  for (const p of active(state)) totals[p.id] = all[p.id];
+  const leftPlayers = state.players
+    .filter((p) => p.left)
+    .map((p) => ({ id: p.id, name: p.name, total: all[p.id], rounds: p.leftAfter || 0 }));
   return {
     code: state.code,
     name: state.name,
@@ -342,10 +373,11 @@ function publicState(state) {
     packs: state.packs || 2,
     maxPlayers: state.maxPlayers || 10,
     hasTable: !!state.tableToken,
-    players: state.players.map((p) => ({ id: p.id, name: p.name })),
+    players: active(state).map((p) => ({ id: p.id, name: p.name })),
     rounds: state.rounds,
     pending: state.pending || {},
     totals,
+    leftPlayers,
   };
 }
 

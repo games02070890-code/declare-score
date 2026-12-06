@@ -237,6 +237,12 @@
     document.querySelector(".game-grid").classList.toggle("with-entry", showEntry);
     if (showEntry) renderEntry();
 
+    // count my cards (everyone, while playing)
+    $("panel-mine").classList.toggle("hidden", finished);
+    const mine = state.pending?.[session.playerId];
+    $("mine-status").classList.toggle("hidden", !mine);
+    if (mine) $("mine-status").textContent = `Sent to host: ${mine.points} points (${mine.cards.length} cards)`;
+
     // scoreboard
     const ranked = [...state.players].sort((a, b) => state.totals[a.id] - state.totals[b.id]);
     const best = ranked.length ? state.totals[ranked[0].id] : 0;
@@ -284,9 +290,22 @@
         row.className = "row";
         const v = existing ? existing.raw[p.id] : "";
         row.innerHTML = `<span>${esc(p.name)}</span><input type="number" inputmode="numeric" min="0" data-pid="${p.id}" value="${v}" placeholder="0" />`;
+        row.querySelector("input").addEventListener("input", (e) => { e.target.dataset.auto = "0"; });
         rows.appendChild(row);
       }
       sel.dataset.key = key;
+    }
+    if (editIndex === null) {
+      document.querySelectorAll("#entry-rows input").forEach((inp) => {
+        const pend = state.pending?.[inp.dataset.pid];
+        const label = inp.parentElement.querySelector("span");
+        const name = state.players.find((p) => p.id === inp.dataset.pid)?.name || "";
+        if (pend && (inp.value === "" || inp.dataset.auto === "1")) {
+          inp.value = pend.points;
+          inp.dataset.auto = "1";
+          label.innerHTML = `${esc(name)}<span class="sent">sent by player</span>`;
+        }
+      });
     }
     $("btn-save-round").textContent = editIndex !== null ? "Save changes" : "Save round";
     $("btn-edit-last").textContent = editIndex !== null ? "Cancel edit" : "Edit last round";
@@ -380,6 +399,85 @@
       ul.appendChild(li);
     }
   }
+
+  // ---------- card counter ----------
+  const RANKS = ["A","2","3","4","5","6","7","8","9","10","J","Q","K"];
+  const VAL = { A: 1, J: 11, Q: 12, K: 13 };
+  for (let n = 2; n <= 10; n++) VAL[String(n)] = n;
+  let cards = [];
+
+  $("keypad").innerHTML = RANKS.map((r) => `<button data-r="${r}">${r}</button>`).join("");
+  $("keypad").addEventListener("click", (e) => {
+    const r = e.target.dataset?.r;
+    if (r) { cards.push(r); drawCards(); }
+  });
+  $("chips").addEventListener("click", (e) => {
+    const i = e.target.dataset?.i;
+    if (i !== undefined) { cards.splice(Number(i), 1); drawCards(); }
+  });
+  function drawCards() {
+    $("chips").innerHTML = cards.map((c, i) => `<button class="chip" data-i="${i}">${c}</button>`).join("");
+    $("counter-total").textContent = cards.reduce((t, c) => t + VAL[c], 0);
+  }
+  $("btn-count").addEventListener("click", () => {
+    cards = [];
+    $("btn-send-points").textContent = amHost() ? "Fill in my score" : "Send to host";
+    drawCards();
+    $("photo-status").classList.add("hidden");
+    $("counter").classList.remove("hidden");
+  });
+  $("btn-counter-close").addEventListener("click", () => $("counter").classList.add("hidden"));
+
+  $("photo-input").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const st = $("photo-status");
+    st.textContent = "Reading your cards…";
+    st.classList.remove("hidden");
+    try {
+      const image = await shrink(file, 1280);
+      const res = await fetch(`/api/room/${session.code}/scan`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ playerId: session.playerId, token: session.token, image }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not read the cards");
+      cards = data.cards;
+      drawCards();
+      st.textContent = cards.length
+        ? `Found ${cards.length} cards. Check them before sending.`
+        : "No cards found. Try a clearer photo or add them below.";
+    } catch (err) {
+      st.textContent = err.message;
+    }
+  });
+
+  function shrink(file, max) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * k);
+        c.height = Math.round(img.height * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(img.src);
+        resolve(c.toDataURL("image/jpeg", 0.8));
+      };
+      img.onerror = () => reject(new Error("Could not open the photo"));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  $("btn-send-points").addEventListener("click", () => {
+    if (!cards.length && !confirm("No cards added. Send 0 points?")) return;
+    const points = cards.reduce((t, c) => t + VAL[c], 0);
+    send({ type: "submitPoints", points, cards });
+    $("counter").classList.add("hidden");
+    toast(amHost() ? `Your score: ${points}` : `Sent ${points} points to the host`);
+  });
 
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

@@ -94,6 +94,10 @@
         <button id="btn-save-round" class="btn primary big">Save round</button>
         <button id="btn-edit-last" class="btn ghost small">Edit last round</button>
       </div>
+      <div class="panel hidden" id="panel-mine">
+        <button id="btn-count" class="btn primary big">Count my cards</button>
+        <p id="mine-status" class="small muted center-text hidden"></p>
+      </div>
       <div class="panel" id="panel-board">
         <div id="winner" class="winner hidden"></div>
         <h3>Scoreboard</h3>
@@ -107,6 +111,23 @@
       </div>
     </div>
   </section>
+
+  <!-- Card counter -->
+  <div id="counter" class="sheet hidden">
+    <div class="sheet-card counter-card">
+      <h3>Count my cards</h3>
+      <label class="btn big primary photo-btn">Take photo of my cards
+        <input id="photo-input" type="file" accept="image/*" capture="environment" hidden />
+      </label>
+      <p id="photo-status" class="small muted hidden"></p>
+      <div id="chips" class="chips"></div>
+      <p class="small muted">Tap a card to remove it. Add missing cards below.</p>
+      <div class="keypad" id="keypad"></div>
+      <div class="total">Total <span id="counter-total">0</span></div>
+      <button id="btn-send-points" class="btn primary big">Send to host</button>
+      <button id="btn-counter-close" class="btn ghost">Cancel</button>
+    </div>
+  </div>
 
   <!-- Menu sheet -->
   <div id="sheet" class="sheet hidden">

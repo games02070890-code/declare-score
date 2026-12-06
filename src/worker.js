@@ -43,8 +43,8 @@ export default {
       return json({ error: "Could not create a room, please try again." }, 500);
     }
 
-    // Live connection to a room: /api/room/CODE/ws
-    const match = url.pathname.match(/^\/api\/room\/([A-Z0-9]{4,8})\/ws$/);
+    // Live connection to a room: /api/room/CODE/ws, card photo: /api/room/CODE/scan
+    const match = url.pathname.match(/^\/api\/room\/([A-Z0-9]{4,8})\/(ws|scan)$/);
     if (match) {
       const code = match[1];
       const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
@@ -98,6 +98,23 @@ export class Room extends DurableObject {
       };
       await this.save();
       return json({ code: body.code, playerId: host.id, token: host.token });
+    }
+
+    if (url.pathname.endsWith("/scan") && request.method === "POST") {
+      const state = await this.load();
+      if (!state) return json({ error: "Room not found" }, 404);
+      const body = await request.json().catch(() => ({}));
+      const p = state.players.find((x) => x.id === body.playerId && x.token === body.token);
+      if (!p) return json({ error: "You are not in this game." }, 403);
+      if (typeof body.image !== "string" || !body.image.startsWith("data:image/"))
+        return json({ error: "No photo received." }, 400);
+      if (body.image.length > 2_500_000) return json({ error: "Photo too large." }, 413);
+      try {
+        const cards = await readCards(this.env, body.image);
+        return json({ cards });
+      } catch (e) {
+        return json({ error: "Could not read the cards. Try again or add them by hand." }, 502);
+      }
     }
 
     if (request.headers.get("Upgrade") !== "websocket") {
@@ -184,6 +201,7 @@ export class Room extends DurableObject {
         const round = buildRound(state, msg.points, msg.declarer);
         if (round.error) return fail(round.error);
         state.rounds[index] = round;
+        state.pending = {};
         if (state.rounds.length >= state.totalRounds) state.status = "finished";
         break;
       }
@@ -200,8 +218,19 @@ export class Room extends DurableObject {
       case "rematch": {
         if (!isHost) return fail("Only the host can do that.");
         state.rounds = [];
+        state.pending = {};
         state.status = "playing";
         if (msg.totalRounds) state.totalRounds = clampRounds(msg.totalRounds);
+        break;
+      }
+      case "submitPoints": {
+        if (!me) return fail("Join the game first.");
+        if (state.status !== "playing") return fail("The game is not running.");
+        const pts = Number(msg.points);
+        if (!Number.isFinite(pts) || pts < 0 || pts > 500) return fail("Invalid points.");
+        const cards = Array.isArray(msg.cards) ? msg.cards.map(String).slice(0, 20) : [];
+        state.pending = state.pending || {};
+        state.pending[me.id] = { points: Math.round(pts), cards, round: state.rounds.length };
         break;
       }
       case "ping":
@@ -286,6 +315,61 @@ function publicState(state) {
     maxPlayers: MAX_PLAYERS,
     players: state.players.map((p) => ({ id: p.id, name: p.name })),
     rounds: state.rounds,
+    pending: state.pending || {},
     totals,
   };
+}
+
+// ---------- card photo reading (Cloudflare Workers AI) ----------
+const RANK_VALUES = { A: 1, J: 11, Q: 12, K: 13 };
+for (let n = 2; n <= 10; n++) RANK_VALUES[String(n)] = n;
+
+const CARD_PROMPT = `This photo shows playing cards from a card game, held in a hand or laid on a table.
+List every card you can see. For each card give only its rank: A, 2, 3, 4, 5, 6, 7, 8, 9, 10, J, Q or K. Ignore suits.
+Count each physical card once, even if it overlaps another card. Do not include the backs of cards.
+Reply with JSON only, in exactly this form: {"cards": ["A", "7", "K"]}`;
+
+async function readCards(env, dataUrl) {
+  const result = await env.AI.run("@cf/meta/llama-4-scout-17b-16e-instruct", {
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: CARD_PROMPT },
+          { type: "image_url", image_url: { url: dataUrl } },
+        ],
+      },
+    ],
+    max_tokens: 200,
+    temperature: 0,
+  });
+  return parseCards(result?.response ?? result);
+}
+
+export function parseCards(answer) {
+  let list = null;
+  if (answer && typeof answer === "object" && Array.isArray(answer.cards)) list = answer.cards;
+  else {
+    const text = String(answer ?? "");
+    const m = text.match(/\{[\s\S]*\}/);
+    if (m) {
+      try {
+        const obj = JSON.parse(m[0]);
+        if (Array.isArray(obj.cards)) list = obj.cards;
+      } catch {}
+    }
+    if (!list) list = text.match(/\b(10|[2-9]|[AJQK])\b/gi) || [];
+  }
+  const out = [];
+  for (let c of list) {
+    c = String(c).trim().toUpperCase();
+    if (c === "ACE") c = "A";
+    else if (c === "JACK") c = "J";
+    else if (c === "QUEEN") c = "Q";
+    else if (c === "KING") c = "K";
+    else c = c.replace(/[^0-9AJQK]/g, "");
+    if (c === "1") c = "A";
+    if (c in RANK_VALUES) out.push(c);
+  }
+  return out.slice(0, 20);
 }

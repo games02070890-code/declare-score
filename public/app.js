@@ -19,7 +19,7 @@
   }
 
   // ---------- screens ----------
-  const screens = ["home", "setup", "join", "lobby", "game"];
+  const screens = ["home", "setup", "join", "lobby", "game", "display"];
   function show(name) {
     for (const s of screens) $("screen-" + s).classList.toggle("hidden", s !== name);
     window.scrollTo(0, 0);
@@ -36,15 +36,29 @@
     toast.timer = setTimeout(() => t.classList.add("hidden"), 3000);
   }
 
+  let setupMode = "player";
+  function openSetup(mode) {
+    setupMode = mode;
+    const table = mode === "table";
+    $("setup-title").textContent = table ? "Table screen" : "New game";
+    $("setup-table-note").classList.toggle("hidden", !table);
+    $("setup-name-wrap").classList.toggle("hidden", table);
+    $("setup-scorer-wrap").classList.toggle("hidden", !table);
+    show("setup");
+  }
+  $("btn-new-game").addEventListener("click", () => openSetup("player"));
+  $("btn-new-table").addEventListener("click", () => openSetup("table"));
+
   const savedName = load(NAME) || "";
   $("setup-name").value = savedName;
   $("join-name").value = savedName;
 
   // ---------- create ----------
   $("btn-create").addEventListener("click", async () => {
+    const table = setupMode === "table";
     const hostName = $("setup-name").value.trim();
-    if (!hostName) return toast("Enter your name");
-    store(NAME, hostName);
+    if (!table && !hostName) return toast("Enter your name");
+    if (!table) store(NAME, hostName);
     $("btn-create").disabled = true;
     try {
       const res = await fetch("/api/create", {
@@ -55,11 +69,16 @@
           gameName: $("setup-game").value.trim(),
           rounds: $("setup-rounds").value,
           penalty: $("setup-penalty").value,
+          packs: $("setup-packs").value,
+          mode: table ? "table" : "player",
+          tableScores: $("setup-table-scores").checked,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not create game");
-      session = { code: data.code, playerId: data.playerId, token: data.token };
+      session = table
+        ? { code: data.code, table: true, tableToken: data.tableToken }
+        : { code: data.code, playerId: data.playerId, token: data.token };
       store(STORE, session);
       connect();
     } catch (e) {
@@ -96,7 +115,7 @@
     })
   );
   function confirmLeave() {
-    if (state && state.hostId === session?.playerId && state.status !== "finished") {
+    if (state && amHost() && state.status !== "finished") {
       return window.confirm("You are the host. Hand hosting to someone else first, or the scores can't be updated. Leave anyway?");
     }
     return window.confirm("Leave this game?");
@@ -109,6 +128,7 @@
     $("sheet").classList.add("hidden");
     $("conn").classList.add("hidden");
     $("btn-rejoin").classList.add("hidden");
+    releaseWake();
     show("home");
   }
 
@@ -125,6 +145,10 @@
       $("conn").classList.add("hidden");
       if (pendingJoin) {
         ws.send(JSON.stringify({ type: "join", name: pendingJoin.name }));
+      } else if (session?.table) {
+        ws.send(JSON.stringify({ type: "table", token: session.tableToken }));
+      } else if (session?.watch) {
+        ws.send(JSON.stringify({ type: "watch" }));
       } else if (session) {
         ws.send(JSON.stringify({ type: "rejoin", playerId: session.playerId, token: session.token }));
       }
@@ -173,8 +197,10 @@
   });
 
   // ---------- render ----------
-  const nameOf = (id) => state.players.find((p) => p.id === id)?.name || "?";
-  const amHost = () => state && session && state.hostId === session.playerId;
+  const nameOf = (id) => id === "table" ? "Table screen" : state.players.find((p) => p.id === id)?.name || "?";
+  const amHost = () => !!(state && session && (
+    (session.playerId && state.hostId === session.playerId) || (session.table && state.hostId === "table")));
+  const isScreen = () => !!(session && (session.table || session.watch));
 
   function joinUrl() {
     return `${location.origin}/?join=${state.code}`;
@@ -188,7 +214,9 @@
 
   function render() {
     if (!state) return;
-    if (state.status === "lobby") renderLobby();
+    if (isScreen()) keepAwake();
+    if (isScreen() && !amHost()) renderDisplay();
+    else if (state.status === "lobby") renderLobby();
     else renderGame();
     renderSheet();
   }
@@ -238,7 +266,7 @@
     if (showEntry) renderEntry();
 
     // count my cards (everyone, while playing)
-    $("panel-mine").classList.toggle("hidden", finished);
+    $("panel-mine").classList.toggle("hidden", finished || !session.playerId);
     const mine = state.pending?.[session.playerId];
     $("mine-status").classList.toggle("hidden", !mine);
     if (mine) $("mine-status").textContent = `Sent to host: ${mine.points} points (${mine.cards.length} cards)`;
@@ -373,8 +401,13 @@
   $("btn-sheet-close").addEventListener("click", () => $("sheet").classList.add("hidden"));
   $("sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") $("sheet").classList.add("hidden"); });
 
+  function watchUrl() { return `${location.origin}/?watch=${state.code}`; }
+  $("btn-copy-watch").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(watchUrl()); toast("Link copied"); } catch { toast(watchUrl()); }
+  });
   function renderSheet() {
     $("sheet-code").textContent = state.code;
+    $("sheet-watch-link").textContent = watchUrl();
     if ($("sheet-qr").dataset.code !== state.code) {
       $("sheet-qr").innerHTML = qrSvg(joinUrl(), 4);
       $("sheet-qr").dataset.code = state.code;
@@ -382,7 +415,9 @@
     $("sheet-host").classList.toggle("hidden", !amHost());
     const ul = $("sheet-players");
     ul.innerHTML = "";
-    for (const p of state.players) {
+    const candidates = [...state.players];
+    if (state.hasTable && state.hostId !== "table") candidates.push({ id: "table", name: "Table screen" });
+    for (const p of candidates) {
       if (p.id === state.hostId) continue;
       const li = document.createElement("li");
       li.innerHTML = `<span>${esc(p.name)}</span>`;
@@ -487,6 +522,61 @@
     toast(amHost() ? `Your score: ${points}` : `Sent ${points} points to the host`);
   });
 
+  // ---------- table screen (iPad / TV) ----------
+  $("d-menu").addEventListener("click", () => $("sheet").classList.remove("hidden"));
+
+  function renderDisplay() {
+    show("display");
+    const done = state.rounds.length;
+    const finished = state.status === "finished";
+    $("d-title").textContent = state.name;
+    $("d-sub").textContent = state.status === "lobby"
+      ? `${state.players.length} of ${state.maxPlayers} players · ${state.totalRounds} rounds · ${state.packs === 1 ? "1 pack" : "2 packs"}`
+      : finished ? `Final · ${state.totalRounds} rounds`
+      : `Round ${Math.min(done + 1, state.totalRounds)} of ${state.totalRounds} · scores by ${nameOf(state.hostId)}`;
+
+    const main = $("d-main"), side = $("d-side");
+    const qr = `<div class="qr">${qrSvg(joinUrl(), 6)}</div>`;
+    if (state.status === "lobby") {
+      main.innerHTML = `<div class="d-hero">${qr}<div class="d-code">${state.code}</div><p class="muted">Scan with your phone camera to join</p></div>`;
+      side.innerHTML = `<h3>Players</h3>` + (state.players.length
+        ? `<div class="d-chips">${state.players.map((p) => `<span>${esc(p.name)}${p.id === state.hostId ? " ★" : ""}</span>`).join("")}</div>`
+        : `<p class="muted">Waiting for players…</p>`) +
+        `<p class="muted small">${state.hostId ? `★ ${esc(nameOf(state.hostId))} starts the game and enters scores` : "The first player to join will enter scores"}</p>`;
+      side.className = "disp-side";
+      return;
+    }
+    const ranked = [...state.players].sort((a, b) => state.totals[a.id] - state.totals[b.id]);
+    const best = ranked.length ? state.totals[ranked[0].id] : 0;
+    const last = state.rounds[done - 1];
+    let html = "";
+    if (finished) {
+      const winners = ranked.filter((p) => state.totals[p.id] === best).map((p) => p.name);
+      html += `<div class="d-winner"><div class="muted">Winner${winners.length > 1 ? "s" : ""}</div><div class="wname">${esc(winners.join(" & "))}</div><div class="muted">${best} points</div></div>`;
+    }
+    html += `<ol class="d-board">` + ranked.map((p) => {
+      const d = last ? last.final[p.id] : null;
+      return `<li class="${state.totals[p.id] === best && done ? "lead" : ""}"><span class="pname">${esc(p.name)}</span><span class="pts">${state.totals[p.id]}${d != null ? `<span class="delta">+${d}</span>` : ""}</span></li>`;
+    }).join("") + `</ol>`;
+    main.innerHTML = html;
+    let lastTxt = "No rounds played yet.";
+    if (last) {
+      lastTxt = `<b>Round ${done}</b><br>` + (last.declarer
+        ? `${esc(nameOf(last.declarer))} declared, ${last.result === "won" ? "lowest, scores 0" : `not lowest, ${state.penalty} penalty`}`
+        : "Nobody declared");
+    }
+    side.className = "disp-side small-side";
+    side.innerHTML = `${qr}<div class="d-code" style="font-size:28px">${state.code}</div><p class="muted small" style="margin:0">Scan to rejoin</p><div class="d-last">${lastTxt}</div>`;
+  }
+
+  // keep an iPad / TV awake while it shows the scoreboard
+  let wake = null;
+  async function keepAwake() {
+    try { if (!wake && "wakeLock" in navigator && document.visibilityState === "visible") { wake = await navigator.wakeLock.request("screen"); wake.addEventListener("release", () => (wake = null)); } } catch {}
+  }
+  function releaseWake() { try { wake?.release(); } catch {} wake = null; }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && isScreen()) keepAwake(); });
+
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
@@ -494,7 +584,13 @@
   // ---------- start ----------
   const params = new URLSearchParams(location.search);
   const joinCode = params.get("join");
-  if (joinCode) {
+  const watchCode = params.get("watch");
+  if (watchCode) {
+    history.replaceState(null, "", "/");
+    session = { code: watchCode.toUpperCase().replace(/[^A-Z0-9]/g, ""), watch: true };
+    store(STORE, session);
+    connect();
+  } else if (joinCode) {
     history.replaceState(null, "", "/");
     if (session && session.code === joinCode.toUpperCase()) connect();
     else {

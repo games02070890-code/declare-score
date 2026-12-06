@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-const MAX_PLAYERS = 10;
+const PACK_LIMITS = { 1: 6, 2: 8 }; // 7 cards each, plus a draw pile
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 function randomCode(len = 5) {
@@ -81,21 +81,30 @@ export class Room extends DurableObject {
       const existing = await this.load();
       if (existing) return json({ error: "exists" }, 409);
       const body = await request.json();
-      const hostName = String(body.hostName || "Host").trim().slice(0, 20) || "Host";
       const rounds = clampRounds(body.rounds);
       const penalty = clampPenalty(body.penalty);
-      const host = { id: newId(), token: newToken(), name: hostName };
-      this.state = {
+      const packs = body.packs == 1 ? 1 : 2;
+      const base = {
         code: body.code,
         name: String(body.gameName || "Declare").trim().slice(0, 30) || "Declare",
         status: "lobby",
         totalRounds: rounds,
         penalty,
-        hostId: host.id,
-        players: [host],
+        packs,
+        maxPlayers: PACK_LIMITS[packs],
         rounds: [],
         createdAt: Date.now(),
       };
+      if (body.mode === "table") {
+        // a shared screen (iPad / TV) that is not a player
+        const tableToken = newToken();
+        this.state = { ...base, tableToken, hostId: body.tableScores ? "table" : null, players: [] };
+        await this.save();
+        return json({ code: body.code, tableToken });
+      }
+      const hostName = String(body.hostName || "Host").trim().slice(0, 20) || "Host";
+      const host = { id: newId(), token: newToken(), name: hostName };
+      this.state = { ...base, hostId: host.id, players: [host] };
       await this.save();
       return json({ code: body.code, playerId: host.id, token: host.token });
     }
@@ -141,7 +150,7 @@ export class Room extends DurableObject {
     }
     const att = ws.deserializeAttachment() || {};
     const me = state.players.find((p) => p.id === att.playerId);
-    const isHost = me && me.id === state.hostId;
+    const isHost = (me && me.id === state.hostId) || (att.table && state.hostId === "table");
     const fail = (error) => ws.send(JSON.stringify({ type: "error", error }));
 
     switch (msg.type) {
@@ -149,11 +158,14 @@ export class Room extends DurableObject {
         const name = String(msg.name || "").trim().slice(0, 20);
         if (!name) return fail("Please enter your name.");
         if (state.status !== "lobby") return fail("This game has already started.");
-        if (state.players.length >= MAX_PLAYERS) return fail("This game is full (10 players max).");
+        const limit = state.maxPlayers || 10;
+        if (state.players.length >= limit)
+          return fail(`This game is full (${limit} players max with ${state.packs === 1 ? "1 pack" : "2 packs"}).`);
         if (state.players.some((p) => p.name.toLowerCase() === name.toLowerCase()))
           return fail("That name is taken in this game, try another.");
         const p = { id: newId(), token: newToken(), name };
         state.players.push(p);
+        if (!state.hostId) state.hostId = p.id; // table screen game: first player becomes host
         ws.serializeAttachment({ playerId: p.id });
         ws.send(JSON.stringify({ type: "joined", playerId: p.id, token: p.token, code: state.code }));
         break;
@@ -166,9 +178,22 @@ export class Room extends DurableObject {
         ws.send(JSON.stringify({ type: "state", state: publicState(state) }));
         return;
       }
+      case "table": {
+        if (!state.tableToken || msg.token !== state.tableToken) return ws.send(JSON.stringify({ type: "kicked" }));
+        ws.serializeAttachment({ table: true });
+        ws.send(JSON.stringify({ type: "state", state: publicState(state) }));
+        return;
+      }
+      case "watch": {
+        // read-only big screen, anyone with the code
+        ws.serializeAttachment({ watch: true });
+        ws.send(JSON.stringify({ type: "state", state: publicState(state) }));
+        return;
+      }
       case "start": {
         if (!isHost) return fail("Only the host can do that.");
         if (state.players.length < 2) return fail("You need at least 2 players.");
+        if (!state.hostId) state.hostId = state.players[0].id;
         state.status = "playing";
         break;
       }
@@ -188,7 +213,9 @@ export class Room extends DurableObject {
       }
       case "makeHost": {
         if (!isHost) return fail("Only the host can do that.");
-        if (!state.players.some((p) => p.id === msg.playerId)) return fail("Player not found.");
+        if (msg.playerId === "table") {
+          if (!state.tableToken) return fail("There is no table screen in this game.");
+        } else if (!state.players.some((p) => p.id === msg.playerId)) return fail("Player not found.");
         state.hostId = msg.playerId;
         break;
       }
@@ -253,7 +280,7 @@ export class Room extends DurableObject {
     const payload = JSON.stringify({ type: "state", state: publicState(this.state) });
     for (const s of this.ctx.getWebSockets()) {
       const a = s.deserializeAttachment() || {};
-      if (!a.playerId) continue;
+      if (!a.playerId && !a.table && !a.watch) continue;
       try {
         s.send(payload);
       } catch {}
@@ -312,7 +339,9 @@ function publicState(state) {
     totalRounds: state.totalRounds,
     penalty: state.penalty,
     hostId: state.hostId,
-    maxPlayers: MAX_PLAYERS,
+    packs: state.packs || 2,
+    maxPlayers: state.maxPlayers || 10,
+    hasTable: !!state.tableToken,
     players: state.players.map((p) => ({ id: p.id, name: p.name })),
     rounds: state.rounds,
     pending: state.pending || {},

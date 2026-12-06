@@ -406,17 +406,25 @@
   for (let n = 2; n <= 10; n++) VAL[String(n)] = n;
   let cards = [];
 
-  $("keypad").innerHTML = RANKS.map((r) => `<button data-r="${r}">${r}</button>`).join("");
+  // simple face-card icons (drawn with the current text colour)
+  const FACE = {
+    J: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 9.5C16 5 19 2.5 22 2c-.5 3.5-3 6.5-6 8z" fill="currentColor"/><path d="M5 15.5c0-4.5 3-7.5 7.5-7.5S20 11 20 15.5z" fill="currentColor"/><rect x="3" y="16.2" width="19" height="2.3" rx="1.1" fill="currentColor"/><rect x="6.5" y="19.5" width="12" height="2" rx="1" fill="currentColor"/></svg>',
+    Q: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="8" r="1.8" fill="currentColor"/><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="20" cy="8" r="1.8" fill="currentColor"/><path d="M4 10l3 7h10l3-7-5 3.5L12 7l-3 6.5z" fill="currentColor"/><rect x="6.5" y="18" width="11" height="2.5" rx="1" fill="currentColor"/></svg>',
+    K: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 1.5h2v2h2v2h-2v2h-2v-2H9v-2h2z" fill="currentColor"/><path d="M3 9l4 3 5-4 5 4 4-3-2 9H5z" fill="currentColor"/><rect x="5" y="18.5" width="14" height="2.5" rx="1" fill="currentColor"/></svg>',
+  };
+  const cardFace = (r) => FACE[r] ? `${FACE[r]}<small>${r}</small>` : r;
+
+  $("keypad").innerHTML = RANKS.map((r) => `<button data-r="${r}" aria-label="${r}" class="${FACE[r] ? "face" : ""}">${cardFace(r)}</button>`).join("");
   $("keypad").addEventListener("click", (e) => {
-    const r = e.target.dataset?.r;
+    const r = e.target.closest("[data-r]")?.dataset.r;
     if (r) { cards.push(r); drawCards(); }
   });
   $("chips").addEventListener("click", (e) => {
-    const i = e.target.dataset?.i;
+    const i = e.target.closest("[data-i]")?.dataset.i;
     if (i !== undefined) { cards.splice(Number(i), 1); drawCards(); }
   });
   function drawCards() {
-    $("chips").innerHTML = cards.map((c, i) => `<button class="chip" data-i="${i}">${c}</button>`).join("");
+    $("chips").innerHTML = cards.map((c, i) => `<button class="chip ${FACE[c] ? "face" : ""}" data-i="${i}" aria-label="${c}">${cardFace(c)}</button>`).join("");
     $("counter-total").textContent = cards.reduce((t, c) => t + VAL[c], 0);
   }
   $("btn-count").addEventListener("click", () => {

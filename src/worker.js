@@ -51,6 +51,14 @@ export default {
       return stub.fetch(request);
     }
 
+    if (url.pathname === "/stats") {
+      const key = url.searchParams.get("key") || "";
+      if (!env.STATS_KEY) return new Response("Stats are not set up yet: add a secret named STATS_KEY in Cloudflare.", { status: 503 });
+      if (key !== env.STATS_KEY) return new Response("Not found", { status: 404 });
+      const stub = env.STATS.get(env.STATS.idFromName("global"));
+      return stub.fetch("https://stats/report");
+    }
+
     if (url.pathname.startsWith("/api/")) {
       return json({ error: "Not found" }, 404);
     }
@@ -63,6 +71,16 @@ export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.state = null;
+  }
+
+  // anonymous usage counting: numbers only, no names, codes or emails
+  track(metrics) {
+    try {
+      const stub = this.env.STATS.get(this.env.STATS.idFromName("global"));
+      this.ctx.waitUntil(
+        stub.fetch("https://stats/track", { method: "POST", body: JSON.stringify(metrics) }).catch(() => {})
+      );
+    } catch {}
   }
 
   async load() {
@@ -100,12 +118,14 @@ export class Room extends DurableObject {
         const tableToken = newToken();
         this.state = { ...base, tableToken, hostId: body.tableScores ? "table" : null, players: [] };
         await this.save();
+        this.track({ games_created: 1, games_created_table: 1 });
         return json({ code: body.code, tableToken });
       }
       const hostName = String(body.hostName || "Host").trim().slice(0, 20) || "Host";
       const host = { id: newId(), token: newToken(), name: hostName };
       this.state = { ...base, hostId: host.id, players: [host] };
       await this.save();
+      this.track({ games_created: 1, players_joined: 1 });
       return json({ code: body.code, playerId: host.id, token: host.token });
     }
 
@@ -120,6 +140,7 @@ export class Room extends DurableObject {
       if (body.image.length > 2_500_000) return json({ error: "Photo too large." }, 413);
       try {
         const cards = await readCards(this.env, body.image);
+        this.track({ photo_scans: 1 });
         return json({ cards });
       } catch (e) {
         return json({ error: "Could not read the cards. Try again or add them by hand." }, 502);
@@ -166,6 +187,7 @@ export class Room extends DurableObject {
         const p = { id: newId(), token: newToken(), name };
         state.players.push(p);
         if (!state.hostId) state.hostId = p.id; // table screen game: first player becomes host
+        this.track({ players_joined: 1 });
         ws.serializeAttachment({ playerId: p.id });
         ws.send(JSON.stringify({ type: "joined", playerId: p.id, token: p.token, code: state.code }));
         break;
@@ -187,6 +209,7 @@ export class Room extends DurableObject {
       case "watch": {
         // read-only big screen, anyone with the code
         ws.serializeAttachment({ watch: true });
+        this.track({ watch_screens: 1 });
         ws.send(JSON.stringify({ type: "state", state: publicState(state) }));
         return;
       }
@@ -195,6 +218,7 @@ export class Room extends DurableObject {
         if (active(state).length < 2) return fail("You need at least 2 players.");
         if (!state.hostId) state.hostId = active(state)[0].id;
         state.status = "playing";
+        this.track({ games_started: 1, players_in_started: active(state).length });
         break;
       }
       case "kick": {
@@ -233,9 +257,11 @@ export class Room extends DurableObject {
           return fail("Invalid round.");
         const round = buildRound(state, msg.points, msg.declarer);
         if (round.error) return fail(round.error);
+        const isNew = index === state.rounds.length;
         state.rounds[index] = round;
         state.pending = {};
         if (state.rounds.length >= state.totalRounds) state.status = "finished";
+        if (isNew) this.track(state.status === "finished" ? { rounds_saved: 1, games_finished: 1 } : { rounds_saved: 1 });
         break;
       }
       case "editRound": {
@@ -253,6 +279,7 @@ export class Room extends DurableObject {
         state.rounds = [];
         state.pending = {};
         state.status = "playing";
+        this.track({ rematches: 1, games_started: 1, players_in_started: active(state).length });
         if (msg.totalRounds) state.totalRounds = clampRounds(msg.totalRounds);
         break;
       }
@@ -433,4 +460,91 @@ export function parseCards(answer) {
     if (c in RANK_VALUES) out.push(c);
   }
   return out.slice(0, 20);
+}
+
+// ---------- anonymous usage stats (one shared counter store) ----------
+const METRICS = [
+  ["games_created", "Games created"],
+  ["games_created_table", "Big screen games"],
+  ["games_started", "Games started"],
+  ["games_finished", "Games finished"],
+  ["players_joined", "Players joined"],
+  ["rounds_saved", "Rounds played"],
+  ["photo_scans", "Card photos read"],
+  ["watch_screens", "Extra screens opened"],
+  ["rematches", "Rematches"],
+];
+
+function istDay(offsetDays = 0) {
+  const d = new Date(Date.now() + 5.5 * 3600 * 1000 - offsetDays * 86400 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+export class Stats extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS daily (day TEXT NOT NULL, metric TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, metric))"
+    );
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/track" && request.method === "POST") {
+      const metrics = await request.json().catch(() => ({}));
+      const day = istDay();
+      for (const [m, n] of Object.entries(metrics)) {
+        if (!METRICS.some(([k]) => k === m) && m !== "players_in_started") continue;
+        const v = Math.max(0, Math.min(1000, Number(n) || 0));
+        if (!v) continue;
+        this.ctx.storage.sql.exec(
+          "INSERT INTO daily (day, metric, n) VALUES (?, ?, ?) ON CONFLICT(day, metric) DO UPDATE SET n = n + excluded.n",
+          day, m, v
+        );
+      }
+      return new Response("ok");
+    }
+    if (url.pathname === "/report") return new Response(this.report(), { headers: { "content-type": "text/html; charset=utf-8" } });
+    return new Response("Not found", { status: 404 });
+  }
+
+  sum(metric, fromDay) {
+    const row = fromDay
+      ? this.ctx.storage.sql.exec("SELECT COALESCE(SUM(n),0) AS n FROM daily WHERE metric = ? AND day >= ?", metric, fromDay).one()
+      : this.ctx.storage.sql.exec("SELECT COALESCE(SUM(n),0) AS n FROM daily WHERE metric = ?", metric).one();
+    return row.n;
+  }
+
+  report() {
+    const ranges = [["Today", istDay(0)], ["Last 7 days", istDay(6)], ["Last 30 days", istDay(29)], ["All time", null]];
+    const avg = (from) => {
+      const g = this.sum("games_started", from);
+      return g ? (this.sum("players_in_started", from) / g).toFixed(1) : "–";
+    };
+    let summary = `<table><thead><tr><th></th>${ranges.map(([l]) => `<th>${l}</th>`).join("")}</tr></thead><tbody>`;
+    for (const [m, label] of METRICS) {
+      summary += `<tr><th>${label}</th>${ranges.map(([, f]) => `<td>${this.sum(m, f)}</td>`).join("")}</tr>`;
+    }
+    summary += `<tr><th>Average players per game</th>${ranges.map(([, f]) => `<td>${avg(f)}</td>`).join("")}</tr></tbody></table>`;
+
+    const days = [];
+    for (let i = 0; i < 14; i++) days.push(istDay(i));
+    const show = ["games_created", "games_started", "games_finished", "players_joined", "rounds_saved", "photo_scans"];
+    const byDay = {};
+    for (const r of this.ctx.storage.sql.exec("SELECT day, metric, n FROM daily WHERE day >= ?", days[13]).toArray()) {
+      (byDay[r.day] ||= {})[r.metric] = r.n;
+    }
+    let daily = `<table><thead><tr><th>Day</th>${show.map((m) => `<th>${METRICS.find(([k]) => k === m)[1]}</th>`).join("")}</tr></thead><tbody>`;
+    for (const d of days) daily += `<tr><th>${d}</th>${show.map((m) => `<td>${byDay[d]?.[m] || 0}</td>`).join("")}</tr>`;
+    daily += `</tbody></table>`;
+
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Declare usage</title><style>
+:root{color-scheme:light dark}body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Arial,sans-serif;margin:0;padding:24px;max-width:960px;margin:auto}
+h1{margin:0 0 4px}p{color:#888;margin:0 0 20px}h2{margin:28px 0 8px;font-size:18px}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25);text-align:right;white-space:nowrap}th:first-child{text-align:left}thead th{font-size:13px;color:#888}
+</style></head><body><h1>Declare usage</h1><p>Anonymous counts only. Days are India time. Updated ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC.</p>
+<h2>Summary</h2><div class="wrap">${summary}</div><h2>Last 14 days</h2><div class="wrap">${daily}</div></body></html>`;
+  }
 }

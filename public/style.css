@@ -282,3 +282,21 @@ th.gone, td.gone { color: var(--muted); opacity: 0.6; }
 .tb-text b { font-size: 19px; }
 .tb-text small { font-size: 14px; opacity: 0.9; }
 .tb-arrow { font-size: 32px; line-height: 1; opacity: 0.9; }
+
+/* ---------- big screen grid scoreboard ---------- */
+.grid-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table.sg { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; font-size: clamp(18px, 3vmin, 40px); }
+.sg th, .sg td { padding: clamp(8px, 1.4vmin, 16px) clamp(8px, 1.6vmin, 18px); text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.sg thead th { font-size: 1.05em; font-weight: 800; color: var(--ink); border-bottom: 2px solid var(--ink); position: sticky; top: 0; background: var(--bg); }
+.sg th.rl, .sg tbody th, .sg tfoot th { text-align: left; color: var(--muted); font-weight: 600; position: sticky; left: 0; background: var(--bg); }
+.sg thead th.rl { z-index: 2; }
+.sg td.ok { color: var(--accent); font-weight: 800; }
+.sg td.bad { color: var(--bad); font-weight: 800; }
+.sg .dtag { font-size: 0.5em; vertical-align: middle; margin-left: 6px; padding: 1px 6px; border-radius: 6px; border: 1.5px solid currentColor; font-weight: 800; }
+.sg tr.now th, .sg tr.now td { background: var(--soft); }
+.sg tr.now td { color: var(--muted); }
+.sg tr.later th, .sg tr.later td { color: var(--line); }
+.sg tfoot th, .sg tfoot td { border-top: 2px solid var(--ink); border-bottom: 0; font-weight: 800; font-size: 1.15em; }
+.sg tfoot td.lead { color: var(--accent); }
+.sg .rank { display: block; font-size: 0.5em; color: var(--muted); font-weight: 700; }
+.sg .gone { color: var(--muted); opacity: 0.55; }

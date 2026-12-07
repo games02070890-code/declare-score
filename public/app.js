@@ -586,17 +586,37 @@
     const ranked = [...state.players].sort((a, b) => state.totals[a.id] - state.totals[b.id]);
     const best = ranked.length ? state.totals[ranked[0].id] : 0;
     const last = state.rounds[done - 1];
+    // positions, ties share a place
+    const place = {};
+    ranked.forEach((p, i) => {
+      place[p.id] = i > 0 && state.totals[p.id] === state.totals[ranked[i - 1].id] ? place[ranked[i - 1].id] : i + 1;
+    });
+    const ord = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th");
     let html = "";
     if (finished) {
       const winners = ranked.filter((p) => state.totals[p.id] === best).map((p) => p.name);
       html += `<div class="d-winner"><div class="muted">Winner${winners.length > 1 ? "s" : ""}</div><div class="wname">${esc(winners.join(" & "))}</div><div class="muted">${best} points</div></div>`;
     }
-    html += `<ol class="d-board">` + ranked.map((p) => {
-      const d = last ? last.final[p.id] : null;
-      return `<li class="${state.totals[p.id] === best && done ? "lead" : ""}"><span class="pname">${esc(p.name)}</span><span class="pts">${state.totals[p.id]}${d != null ? `<span class="delta">+${d}</span>` : ""}</span></li>`;
-    }).join("") + `</ol>`;
     const lefts = state.leftPlayers || [];
-    if (lefts.length) html += `<div class="d-left">Left the game: ${lefts.map((p) => `${esc(p.name)} ${p.total} (after ${p.rounds} rounds)`).join(" · ")}</div>`;
+    const cols = [...state.players.map((p) => ({ ...p, total: state.totals[p.id] })), ...lefts.map((p) => ({ ...p, gone: true }))];
+    html += `<div class="grid-wrap"><table class="sg"><thead><tr><th class="rl">Round</th>` +
+      cols.map((p) => `<th class="${p.gone ? "gone" : ""}">${esc(p.name)}</th>`).join("") + `</tr></thead><tbody>`;
+    for (let i = 0; i < state.totalRounds; i++) {
+      const r = state.rounds[i];
+      const rowCls = r ? "" : i === done && !finished ? "now" : "later";
+      html += `<tr class="${rowCls}"><th>Round ${i + 1}</th>` + cols.map((p) => {
+        if (!r) return `<td class="${p.gone ? "gone" : ""}">${rowCls === "now" ? "–" : ""}</td>`;
+        const v = r.final[p.id];
+        let cls = p.gone ? "gone" : "";
+        let tag = "";
+        if (r.declarer === p.id) { cls += r.result === "won" ? " ok" : " bad"; tag = `<span class="dtag">D</span>`; }
+        return `<td class="${cls}">${v ?? "–"}${tag}</td>`;
+      }).join("") + `</tr>`;
+    }
+    html += `</tbody><tfoot><tr><th>Total</th>` + cols.map((p) => p.gone
+      ? `<td class="gone">${p.total}<span class="rank">left</span></td>`
+      : `<td class="${done && state.totals[p.id] === best ? "lead" : ""}">${p.total}${done ? `<span class="rank">${ord(place[p.id])}</span>` : ""}</td>`).join("") +
+      `</tr></tfoot></table></div>`;
     main.innerHTML = html;
     let lastTxt = "No rounds played yet.";
     if (last) {

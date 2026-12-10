@@ -300,3 +300,17 @@ table.sg { border-collapse: separate; border-spacing: 0; width: 100%; font-varia
 .sg tfoot td.lead { color: var(--accent); }
 .sg .rank { display: block; font-size: 0.5em; color: var(--muted); font-weight: 700; }
 .sg .gone { color: var(--muted); opacity: 0.55; }
+
+/* ---------- add to home screen ---------- */
+.install-link { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 15px; font-weight: 600; min-height: 44px; cursor: pointer; }
+.install-link svg { width: 20px; height: 20px; }
+.install-card { display: flex; align-items: center; gap: 12px; text-align: left; background: var(--soft); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.install-card img { width: 44px; height: 44px; border-radius: 10px; flex: none; }
+.install-card .ic-text { flex: 1; font-size: 15px; line-height: 1.3; }
+.install-card .ic-text small { display: block; color: var(--muted); font-size: 13px; }
+.install-card .ic-x { background: none; border: 0; color: var(--muted); font-size: 22px; width: 36px; height: 36px; cursor: pointer; }
+.install-guide .ig-icon img { width: 72px; height: 72px; border-radius: 16px; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+.ig-steps { text-align: left; margin: 4px 0; padding-left: 0; list-style: none; counter-reset: s; display: flex; flex-direction: column; gap: 10px; }
+.ig-steps li { counter-increment: s; display: flex; align-items: center; gap: 12px; font-size: 16px; }
+.ig-steps li::before { content: counter(s); flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--on-ink); font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+.ig-steps svg { width: 22px; height: 22px; vertical-align: -5px; margin: 0 2px; color: #0a84ff; }

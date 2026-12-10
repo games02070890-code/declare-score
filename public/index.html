@@ -13,9 +13,9 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=14" sizes="180x180" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=15" sizes="180x180" />
   <title>Declare Score</title>
-  <link rel="stylesheet" href="/style.css?v=14" />
+  <link rel="stylesheet" href="/style.css?v=15" />
 </head>
 <body>
   <div id="conn" class="conn hidden">Reconnecting…</div>
@@ -36,6 +36,10 @@
         <span class="tb-arrow" aria-hidden="true">›</span>
       </button>
       <button id="btn-rejoin" class="btn ghost hidden">Rejoin last game</button>
+      <button id="btn-install" class="install-link hidden">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        Add Declare to your Home Screen
+      </button>
     </div>
   </section>
 
@@ -101,6 +105,7 @@
           <button id="btn-start" class="btn primary big hidden">Start game</button>
           <p id="lobby-wait" class="muted hidden">Waiting for the host to start…</p>
           <button class="btn ghost small btn-leave">Leave game</button>
+          <div class="install-card hidden" data-moment="joined"></div>
         </div>
       </div>
     </div>
@@ -139,6 +144,7 @@
         </div>
         <button id="btn-toggle-table" class="btn ghost small">Show round by round</button>
         <div id="table-wrap" class="table-wrap hidden"></div>
+        <div class="install-card hidden" data-moment="finished"></div>
         <div id="finish-actions" class="hidden">
           <button id="btn-share" class="btn big">Share results</button>
           <button id="btn-rematch" class="btn primary big hidden">Rematch, same players</button>
@@ -179,6 +185,18 @@
     </div>
   </div>
 
+  <!-- Add to Home Screen guide -->
+  <div id="install-sheet" class="sheet hidden">
+    <div class="sheet-card install-guide">
+      <div class="ig-icon"><img src="/apple-touch-icon.png" alt="" /></div>
+      <h3 id="ig-title">Add Declare to your Home Screen</h3>
+      <p class="muted small" id="ig-sub">No download, no app store. It opens full screen like an app.</p>
+      <ol id="ig-steps" class="ig-steps"></ol>
+      <button class="btn primary big hidden" id="ig-copy">Copy link</button>
+      <button class="btn" id="ig-close">Got it</button>
+    </div>
+  </div>
+
   <!-- Menu sheet -->
   <div id="sheet" class="sheet hidden">
     <div class="sheet-card">
@@ -199,6 +217,6 @@
   </div>
 
   <script src="/vendor/qrcode.js"></script>
-  <script src="/app.js?v=14"></script>
+  <script src="/app.js?v=15"></script>
 </body>
 </html>

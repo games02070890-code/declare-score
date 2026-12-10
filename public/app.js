@@ -234,6 +234,7 @@
 
   function render() {
     if (!state) return;
+    setTimeout(refreshInstall, 0);
     if (isScreen()) keepAwake();
     if (isScreen() && !amHost()) renderDisplay();
     else if (state.status === "lobby") renderLobby();
@@ -636,6 +637,75 @@
   function releaseWake() { try { wake?.release(); } catch {} wake = null; }
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && isScreen()) keepAwake(); });
 
+  // ---------- add to home screen ----------
+  const ua = navigator.userAgent;
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/.test(ua);
+  const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  // in-app browsers (WhatsApp, Instagram, Facebook...) cannot add to the home screen
+  const inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|Snapchat|; wv\)/.test(ua) ||
+    (isIOS && !/Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua));
+  let deferredPrompt = null;
+  const INSTALL_DISMISS = "declare.installDismissed";
+
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredPrompt = e; refreshInstall(); });
+  window.addEventListener("appinstalled", () => { deferredPrompt = null; refreshInstall(); toast("Declare is on your Home Screen"); });
+
+  const canOffer = () => !isStandalone() && (isIOS || isAndroid || deferredPrompt);
+  function recentlyDismissed() {
+    const t = load(INSTALL_DISMISS);
+    return t && Date.now() - t < 7 * 86400 * 1000;
+  }
+  function refreshInstall() {
+    $("btn-install").classList.toggle("hidden", !canOffer());
+    document.querySelectorAll(".install-card").forEach((c) => {
+      const moment = c.dataset.moment;
+      const due = canOffer() && !recentlyDismissed() && state && session?.playerId &&
+        ((moment === "joined" && state.status === "lobby") || (moment === "finished" && state.status === "finished"));
+      c.classList.toggle("hidden", !due);
+      if (due && !c.dataset.ready) {
+        c.innerHTML = `<img src="/apple-touch-icon.png" alt=""><div class="ic-text"><b>Add Declare to your Home Screen</b><small>One tap to play next time. No download.</small></div><button class="btn small primary ic-add">Add</button><button class="ic-x" aria-label="Not now">×</button>`;
+        c.querySelector(".ic-add").onclick = startInstall;
+        c.querySelector(".ic-x").onclick = () => { store(INSTALL_DISMISS, Date.now()); refreshInstall(); };
+        c.dataset.ready = "1";
+      }
+    });
+  }
+  const SHARE_ICON = '<svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  const PLUS_ICON = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  async function startInstall() {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      try { await deferredPrompt.userChoice; } catch {}
+      deferredPrompt = null;
+      refreshInstall();
+      return;
+    }
+    let steps, sub = "No download, no app store. It opens full screen like an app.", copy = false;
+    if (inApp) {
+      sub = "This page is open inside another app, which cannot add it to your Home Screen.";
+      steps = isIOS
+        ? ["Tap Copy link below", "Open <b>Safari</b> and paste the link", "Tap Share " + SHARE_ICON + " then <b>Add to Home Screen</b>"]
+        : ["Tap the ⋮ menu at the top and choose <b>Open in Chrome</b>", "In Chrome, tap ⋮ then <b>Add to Home screen</b>"];
+      copy = isIOS;
+    } else if (isIOS) {
+      steps = ["Tap the Share button " + SHARE_ICON + " in Safari's toolbar", "Scroll down and tap <b>Add to Home Screen</b> " + PLUS_ICON, "Tap <b>Add</b> at the top right"];
+    } else {
+      steps = ["Tap your browser's ⋮ menu", "Tap <b>Add to Home screen</b> or <b>Install app</b>", "Confirm with <b>Add</b> or <b>Install</b>"];
+    }
+    $("ig-sub").textContent = sub;
+    $("ig-steps").innerHTML = steps.map((x) => `<li><span>${x}</span></li>`).join("");
+    $("ig-copy").classList.toggle("hidden", !copy);
+    $("install-sheet").classList.remove("hidden");
+  }
+  $("btn-install").addEventListener("click", startInstall);
+  $("ig-close").addEventListener("click", () => $("install-sheet").classList.add("hidden"));
+  $("install-sheet").addEventListener("click", (e) => { if (e.target.id === "install-sheet") $("install-sheet").classList.add("hidden"); });
+  $("ig-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(location.origin + "/"); toast("Link copied"); } catch { toast(location.origin); }
+  });
+
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
@@ -660,4 +730,5 @@
   } else if (session) {
     connect();
   }
+  refreshInstall();
 })();

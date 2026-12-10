@@ -368,7 +368,7 @@ function buildRound(state, points, declarer) {
   if (declarer && raw[declarer] !== undefined) {
     const others = active(state).filter((p) => p.id !== declarer).map((p) => raw[p.id]);
     const lowestOther = Math.min(...others);
-    if (raw[declarer] < lowestOther) {
+    if (raw[declarer] <= lowestOther) { // a tie goes to the declarer
       final[declarer] = 0;
       result = "won";
     } else {

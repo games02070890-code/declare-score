@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+export { Table } from "./online.js";
 
 const PACK_LIMITS = { 1: 6, 2: 8 }; // 7 cards each, plus a draw pile
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -42,6 +43,23 @@ export default {
       }
       return json({ error: "Could not create a room, please try again." }, 500);
     }
+
+    // ---------- online game ----------
+    if (url.pathname === "/api/online/create" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = randomCode(6); // online codes have 6 characters, table-game codes 5
+        const res = await env.TABLES.get(env.TABLES.idFromName(code)).fetch("https://table/init", {
+          method: "POST",
+          body: JSON.stringify({ ...body, code }),
+        });
+        if (res.status === 409) continue;
+        return res;
+      }
+      return json({ error: "Could not create a game, please try again." }, 500);
+    }
+    const om = url.pathname.match(/^\/api\/online\/([A-Z0-9]{6})\/ws$/);
+    if (om) return env.TABLES.get(env.TABLES.idFromName(om[1])).fetch(request);
 
     // Live connection to a room: /api/room/CODE/ws, card photo: /api/room/CODE/scan
     const match = url.pathname.match(/^\/api\/room\/([A-Z0-9]{4,8})\/(ws|scan)$/);
@@ -473,6 +491,10 @@ const METRICS = [
   ["photo_scans", "Card photos read"],
   ["watch_screens", "Extra screens opened"],
   ["rematches", "Rematches"],
+  ["online_created", "Online games created"],
+  ["online_started", "Online games started"],
+  ["online_rounds", "Online rounds played"],
+  ["online_finished", "Online games finished"],
 ];
 
 function istDay(offsetDays = 0) {
@@ -494,7 +516,7 @@ export class Stats extends DurableObject {
       const metrics = await request.json().catch(() => ({}));
       const day = istDay();
       for (const [m, n] of Object.entries(metrics)) {
-        if (!METRICS.some(([k]) => k === m) && m !== "players_in_started") continue;
+        if (!METRICS.some(([k]) => k === m) && m !== "players_in_started" && m !== "online_players") continue;
         const v = Math.max(0, Math.min(1000, Number(n) || 0));
         if (!v) continue;
         this.ctx.storage.sql.exec(

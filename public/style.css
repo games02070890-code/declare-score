@@ -314,3 +314,15 @@ table.sg { border-collapse: separate; border-spacing: 0; width: 100%; font-varia
 .ig-steps li { counter-increment: s; display: flex; align-items: center; gap: 12px; font-size: 16px; }
 .ig-steps li::before { content: counter(s); flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--on-ink); font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 14px; }
 .ig-steps svg { width: 22px; height: 22px; vertical-align: -5px; margin: 0 2px; color: #0a84ff; }
+
+/* ---------- home mode cards ---------- */
+.mode-card { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; border-radius: 20px; padding: 16px 16px; min-height: 92px; font: inherit; cursor: pointer; text-decoration: none; position: relative; overflow: hidden; touch-action: manipulation; }
+.mode-card:active { transform: scale(0.98); }
+.mode-card .mc-icon { width: 46px; height: 46px; flex: none; }
+.mode-card .mc-text { display: flex; flex-direction: column; flex: 1; line-height: 1.3; }
+.mode-card b { font-size: 20px; }
+.mode-card small { font-size: 14px; opacity: 0.9; }
+.mode-card.online { color: #fff; border: 0; background: radial-gradient(120% 140% at 0% 0%, #1fb877 0%, #0f7a4a 55%, #0a5a37 100%); box-shadow: 0 8px 22px rgba(15,122,74,.35); }
+.mode-card.online::after { content: ""; position: absolute; top: 0; bottom: 0; left: -60%; width: 40%; background: linear-gradient(100deg, transparent, rgba(255,255,255,0.25), transparent); transform: skewX(-20deg); animation: tb-shine 3.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .mode-card.online::after { display: none; } }
+.mode-card.offline { color: var(--ink); background: var(--soft); border: 1.5px solid var(--line); }

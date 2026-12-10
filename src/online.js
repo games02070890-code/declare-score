@@ -1,0 +1,510 @@
+// Online Declare: one Durable Object per table. The server is the dealer:
+// it shuffles, deals, checks every move and only ever sends each phone its own hand.
+import { DurableObject } from "cloudflare:workers";
+import { classifyDiscard, handValue, cardText, sortHand } from "../public/online-rules.js";
+
+const MAX_PLAYERS = 8;
+const HAND_SIZE = 7;
+const SUITS = ["S", "H", "D", "C"];
+const AWAY_AFTER = 3; // timeouts in a row
+const AWAY_TURN_MS = 3000; // away players' turns are auto-played quickly
+const NEXT_ROUND_MS = 15000;
+const WEAK_AFTER_MS = 12000;
+
+const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json" } });
+const newId = () => crypto.randomUUID().slice(0, 8);
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function makeDeck(packs) {
+  const d = [];
+  let id = 0;
+  for (let p = 0; p < packs; p++) for (const s of SUITS) for (let r = 1; r <= 13; r++) d.push({ id: id++, r, s });
+  return shuffle(d);
+}
+const clampRounds = (n) => Math.min(100, Math.max(5, Math.round((parseInt(n, 10) || 10) / 5) * 5));
+const clampTurn = (n) => ([15, 30, 45, 60].includes(+n) ? +n : 30);
+const clampPenalty = (n) => { n = parseInt(n, 10); return Number.isFinite(n) && n >= 0 ? Math.min(1000, n) : 80; };
+
+export class Table extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.state = null;
+    this.seen = new Map(); // playerId -> last message time (memory only)
+    this.presenceSig = "";
+  }
+
+  track(metrics) {
+    try {
+      const stub = this.env.STATS.get(this.env.STATS.idFromName("global"));
+      this.ctx.waitUntil(stub.fetch("https://stats/track", { method: "POST", body: JSON.stringify(metrics) }).catch(() => {}));
+    } catch {}
+  }
+
+  async load() {
+    if (!this.state) this.state = (await this.ctx.storage.get("state")) || null;
+    return this.state;
+  }
+  async save() {
+    await this.ctx.storage.put("state", this.state);
+  }
+
+  // ---------- http ----------
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/init") {
+      if (await this.load()) return json({ error: "exists" }, 409);
+      const b = await request.json();
+      const name = String(b.hostName || "").trim().slice(0, 20) || "Host";
+      const host = { id: newId(), token: crypto.randomUUID(), name, timeouts: 0, away: false, left: false };
+      this.state = {
+        code: b.code,
+        name: String(b.gameName || "").trim().slice(0, 30) || "Declare Online",
+        status: "lobby",
+        settings: { rounds: clampRounds(b.rounds), turnSeconds: clampTurn(b.turnSeconds), penalty: clampPenalty(b.penalty) },
+        hostId: host.id,
+        players: [host],
+        results: [],
+        round: null,
+        dealer: -1,
+        nextRoundAt: null,
+        createdAt: Date.now(),
+      };
+      await this.save();
+      this.track({ online_created: 1 });
+      return json({ code: b.code, playerId: host.id, token: host.token });
+    }
+    if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected websocket", { status: 426 });
+    if (!(await this.load())) return json({ error: "Game not found" }, 404);
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({});
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // ---------- helpers ----------
+  active() {
+    return this.state.players.filter((p) => !p.left);
+  }
+  player(id) {
+    return this.state.players.find((p) => p.id === id);
+  }
+  connectedIds() {
+    const ids = new Set();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === this.closing || ws.readyState !== 1) continue;
+      const a = ws.deserializeAttachment() || {};
+      if (a.pid) ids.add(a.pid);
+    }
+    return ids;
+  }
+  netOf(pid, connected) {
+    if (!connected.has(pid)) return "off";
+    const t = this.seen.get(pid);
+    return t && Date.now() - t > WEAK_AFTER_MS ? "weak" : "on";
+  }
+  totals() {
+    const t = {};
+    for (const p of this.state.players) t[p.id] = 0;
+    for (const r of this.state.results) for (const [id, v] of Object.entries(r.final)) if (id in t) t[id] += v;
+    return t;
+  }
+  turnPid() {
+    const R = this.state.round;
+    return R ? R.order[R.turn] : null;
+  }
+
+  // the state as one player is allowed to see it
+  view(pid) {
+    const s = this.state;
+    const R = s.round;
+    const connected = this.connectedIds();
+    const totals = this.totals();
+    const v = {
+      code: s.code,
+      name: s.name,
+      status: s.status,
+      settings: s.settings,
+      hostId: s.hostId,
+      me: pid || null,
+      serverNow: Date.now(),
+      nextRoundAt: s.nextRoundAt,
+      players: s.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        left: !!p.left,
+        away: !!p.away,
+        net: p.left ? "off" : this.netOf(p.id, connected),
+        cards: R && R.hands[p.id] ? R.hands[p.id].length : 0,
+        total: totals[p.id],
+      })),
+      results: s.results.map((r) => ({ n: r.n, declarer: r.declarer, result: r.result, raw: r.raw, final: r.final })),
+      lastResult: s.status !== "playing" && s.results.length ? s.results[s.results.length - 1] : null,
+      round: null,
+    };
+    if (R) {
+      v.round = {
+        n: R.n,
+        packs: R.packs,
+        deckCount: R.deck.length,
+        open: R.open,
+        openFrom: R.openFrom,
+        pending: R.pending,
+        turnPid: this.turnPid(),
+        phase: R.phase,
+        turnEndsAt: R.turnEndsAt,
+        turnsTaken: R.turnsTaken,
+        declareAfter: R.order.length,
+        order: R.order,
+        lastAction: R.lastAction,
+        hand: pid && R.hands[pid] ? sortHand(R.hands[pid]) : null,
+      };
+    }
+    return v;
+  }
+
+  send(ws, obj) {
+    try { ws.send(JSON.stringify(obj)); } catch {}
+  }
+  broadcast() {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === this.closing) continue;
+      const a = ws.deserializeAttachment() || {};
+      if (!a.pid && !a.peek) continue;
+      this.send(ws, { type: "state", state: this.view(a.pid) });
+    }
+    this.presenceSig = this.presenceSignature();
+  }
+  presenceSignature() {
+    const c = this.connectedIds();
+    return this.state.players.map((p) => p.id + this.netOf(p.id, c)).join("|");
+  }
+  async scheduleAlarm() {
+    const s = this.state;
+    let at = null;
+    if (s.status === "playing" && s.round) at = s.round.turnEndsAt;
+    else if (s.status === "roundover" && s.nextRoundAt) at = s.nextRoundAt;
+    if (at) await this.ctx.storage.setAlarm(at);
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  // ---------- game flow ----------
+  deal() {
+    const s = this.state;
+    const act = this.active();
+    s.dealer = (s.dealer + 1) % act.length;
+    const order = [];
+    for (let i = 1; i <= act.length; i++) order.push(act[(s.dealer + i) % act.length].id);
+    const packs = act.length > 6 ? 2 : 1;
+    const deck = makeDeck(packs);
+    const hands = {};
+    for (const id of order) hands[id] = deck.splice(0, HAND_SIZE);
+    s.round = {
+      n: s.results.length + 1,
+      packs,
+      deck,
+      hands,
+      open: [deck.pop()],
+      openFrom: null,
+      pending: [],
+      pile: [],
+      order,
+      turn: 0,
+      phase: "discard",
+      turnsTaken: 0,
+      turnEndsAt: 0,
+      lastAction: { text: `${this.player(act[s.dealer].id).name} dealt. ${this.player(order[0]).name} starts.` },
+    };
+    s.status = "playing";
+    s.nextRoundAt = null;
+    this.startTurn();
+  }
+
+  startTurn() {
+    const R = this.state.round;
+    const p = this.player(this.turnPid());
+    R.turnEndsAt = Date.now() + (p.away ? AWAY_TURN_MS : this.state.settings.turnSeconds * 1000);
+  }
+
+  nextTurn() {
+    const R = this.state.round;
+    R.turnsTaken++;
+    for (let i = 0; i < R.order.length; i++) {
+      R.turn = (R.turn + 1) % R.order.length;
+      if (!this.player(R.order[R.turn]).left) break;
+    }
+    R.phase = "discard";
+    this.startTurn();
+  }
+
+  doDiscard(pid, ids) {
+    const R = this.state.round;
+    const hand = R.hands[pid];
+    const pickIds = [...new Set(ids)];
+    const cards = pickIds.map((id) => hand.find((c) => c.id === id));
+    if (!cards.length || cards.some((c) => !c)) return "Those cards are not in your hand.";
+    const k = classifyDiscard(cards);
+    if (!k.ok) return k.reason;
+    R.hands[pid] = hand.filter((c) => !pickIds.includes(c.id));
+    R.pending = cards;
+    R.phase = "pick";
+    R.lastAction = { pid, text: `${this.player(pid).name} discarded ${cards.map(cardText).join(" ")}` };
+    return null;
+  }
+
+  doPick(pid, from, cardId) {
+    const R = this.state.round;
+    let card;
+    if (from === "open") {
+      card = R.open.find((c) => c.id === cardId);
+      if (!card) return "That card is no longer available.";
+      R.open = R.open.filter((c) => c.id !== cardId);
+    } else {
+      if (!R.deck.length) {
+        R.deck = shuffle(R.pile);
+        R.pile = [];
+      }
+      if (!R.deck.length) {
+        // nothing left anywhere: take from the open cards instead
+        if (!R.open.length) return "No cards left to pick.";
+        card = R.open.pop();
+      } else card = R.deck.pop();
+    }
+    R.hands[pid].push(card);
+    R.pile.push(...R.open);
+    R.open = R.pending;
+    R.openFrom = pid;
+    R.pending = [];
+    const name = this.player(pid).name;
+    R.lastAction = {
+      pid,
+      text: `${R.lastAction?.pid === pid ? R.lastAction.text + ", " : name + " "}picked ${from === "open" ? cardText(card) : "from the deck"}`,
+    };
+    this.nextTurn();
+    return null;
+  }
+
+  doDeclare(pid) {
+    const s = this.state;
+    const R = s.round;
+    if (R.turnsTaken < R.order.length) return "You can declare once everyone has had a turn.";
+    const raw = {};
+    for (const id of R.order) if (!this.player(id).left) raw[id] = handValue(R.hands[id]);
+    const others = Object.entries(raw).filter(([id]) => id !== pid).map(([, v]) => v);
+    const won = raw[pid] <= Math.min(...others);
+    const final = { ...raw, [pid]: won ? 0 : s.settings.penalty };
+    const hands = {};
+    for (const id of Object.keys(raw)) hands[id] = sortHand(R.hands[id]);
+    s.results.push({ n: R.n, declarer: pid, result: won ? "won" : "wrong", raw, final, hands });
+    s.round = null;
+    if (s.results.length >= s.settings.rounds) {
+      s.status = "finished";
+      s.nextRoundAt = null;
+      this.track({ online_rounds: 1, online_finished: 1 });
+    } else {
+      s.status = "roundover";
+      s.nextRoundAt = Date.now() + NEXT_ROUND_MS;
+      this.track({ online_rounds: 1 });
+    }
+    return null;
+  }
+
+  // a timed-out (or away) player: throw the highest card, draw from the deck
+  autoPlay() {
+    const R = this.state.round;
+    const pid = this.turnPid();
+    const p = this.player(pid);
+    if (!p.away) {
+      p.timeouts = (p.timeouts || 0) + 1;
+      if (p.timeouts >= AWAY_AFTER) p.away = true;
+    }
+    if (R.phase === "discard") {
+      const hand = R.hands[pid];
+      const top = hand.reduce((a, c) => (c.r > a.r ? c : a), hand[0]);
+      this.doDiscard(pid, [top.id]);
+    }
+    this.doPick(pid, "deck");
+    R.lastAction = { pid, text: `${p.name} ran out of time: ${R.lastAction.text.replace(p.name + " ", "")}` };
+  }
+
+  removePlayer(pid) {
+    const s = this.state;
+    const p = this.player(pid);
+    if (!p) return;
+    if (s.status === "lobby") s.players = s.players.filter((x) => x.id !== pid);
+    else {
+      p.left = true;
+      const R = s.round;
+      if (R && R.hands[pid]) {
+        R.pile.push(...R.hands[pid]);
+        R.hands[pid] = [];
+        if (this.turnPid() === pid) {
+          if (R.phase === "pick") { R.pile.push(...R.open); R.open = R.pending; R.openFrom = pid; R.pending = []; }
+          this.nextTurn();
+          R.turnsTaken--; // a skipped turn does not count
+        }
+      }
+    }
+    if (s.hostId === pid) s.hostId = this.active()[0]?.id || null;
+    if (s.status !== "lobby" && s.status !== "finished" && this.active().length < 2) {
+      s.status = "finished";
+      s.round = null;
+      s.nextRoundAt = null;
+    }
+  }
+
+  // ---------- messages ----------
+  async webSocketMessage(ws, raw) {
+    const s = await this.load();
+    let m;
+    try { m = JSON.parse(raw); } catch { return; }
+    const a = ws.deserializeAttachment() || {};
+    const me = a.pid ? this.player(a.pid) : null;
+    const fail = (error) => this.send(ws, { type: "error", error });
+    if (me) this.seen.set(me.id, Date.now());
+
+    const mine = () => s.status === "playing" && s.round && this.turnPid() === me?.id;
+    const acted = () => { me.timeouts = 0; me.away = false; };
+
+    switch (m.type) {
+      case "ping": {
+        this.send(ws, { type: "pong", serverNow: Date.now() });
+        if (this.presenceSignature() !== this.presenceSig) this.broadcast();
+        return;
+      }
+      case "peek": {
+        ws.serializeAttachment({ peek: true });
+        this.send(ws, { type: "state", state: this.view(null) });
+        return;
+      }
+      case "join": {
+        const name = String(m.name || "").trim().slice(0, 20);
+        if (!name) return fail("Please enter your name.");
+        if (s.status !== "lobby") return fail("This game has already started.");
+        if (this.active().length >= MAX_PLAYERS) return fail("This table is full (8 players max).");
+        if (this.active().some((p) => p.name.toLowerCase() === name.toLowerCase())) return fail("That name is taken at this table, try another.");
+        const p = { id: newId(), token: crypto.randomUUID(), name, timeouts: 0, away: false, left: false };
+        s.players.push(p);
+        if (!s.hostId) s.hostId = p.id;
+        ws.serializeAttachment({ pid: p.id });
+        this.seen.set(p.id, Date.now());
+        this.send(ws, { type: "joined", playerId: p.id, token: p.token, code: s.code });
+        break;
+      }
+      case "rejoin": {
+        const p = s.players.find((x) => x.id === m.playerId && x.token === m.token && !x.left);
+        if (!p) return this.send(ws, { type: "kicked" });
+        ws.serializeAttachment({ pid: p.id });
+        this.seen.set(p.id, Date.now());
+        this.send(ws, { type: "joined", playerId: p.id, token: p.token, code: s.code });
+        this.broadcast(); // everyone sees them back online
+        return;
+      }
+      case "start": {
+        if (!me || me.id !== s.hostId) return fail("Only the host can start.");
+        if (s.status !== "lobby") return;
+        if (this.active().length < 2) return fail("You need at least 2 players.");
+        this.deal();
+        this.track({ online_started: 1, online_players: this.active().length });
+        break;
+      }
+      case "discard": {
+        if (!mine()) return fail("It's not your turn.");
+        if (s.round.phase !== "discard") return fail("Pick a card first.");
+        const err = this.doDiscard(me.id, Array.isArray(m.ids) ? m.ids : []);
+        if (err) return fail(err);
+        acted();
+        break;
+      }
+      case "pick": {
+        if (!mine()) return fail("It's not your turn.");
+        if (s.round.phase !== "pick") return fail("Discard first, then pick.");
+        const err = this.doPick(me.id, m.from === "open" ? "open" : "deck", m.cardId);
+        if (err) return fail(err);
+        acted();
+        break;
+      }
+      case "declare": {
+        if (!mine()) return fail("You can only declare on your turn.");
+        if (s.round.phase !== "discard") return fail("Declare at the start of your turn, before discarding.");
+        const err = this.doDeclare(me.id);
+        if (err) return fail(err);
+        acted();
+        break;
+      }
+      case "next": {
+        if (!me || me.id !== s.hostId) return fail("Only the host can do that.");
+        if (s.status !== "roundover") return;
+        this.deal();
+        break;
+      }
+      case "rematch": {
+        if (!me || me.id !== s.hostId) return fail("Only the host can do that.");
+        if (s.status !== "finished") return;
+        if (this.active().length < 2) return fail("You need at least 2 players.");
+        s.results = [];
+        s.dealer = -1;
+        this.deal();
+        this.track({ online_started: 1, online_players: this.active().length });
+        break;
+      }
+      case "kick": {
+        if (!me || me.id !== s.hostId) return fail("Only the host can do that.");
+        if (m.playerId === me.id) return;
+        this.removePlayer(m.playerId);
+        for (const w of this.ctx.getWebSockets()) {
+          const x = w.deserializeAttachment() || {};
+          if (x.pid === m.playerId) { this.send(w, { type: "kicked" }); try { w.close(1000, "removed"); } catch {} }
+        }
+        break;
+      }
+      case "makeHost": {
+        if (!me || me.id !== s.hostId) return fail("Only the host can do that.");
+        const p = this.player(m.playerId);
+        if (!p || p.left) return fail("Player not found.");
+        s.hostId = p.id;
+        break;
+      }
+      case "leave": {
+        if (!me) return;
+        this.removePlayer(me.id);
+        ws.serializeAttachment({});
+        try { ws.close(1000, "left"); } catch {}
+        break;
+      }
+      default:
+        return;
+    }
+    await this.save();
+    await this.scheduleAlarm();
+    this.broadcast();
+  }
+
+  async webSocketClose(ws, code) {
+    this.closing = ws;
+    try { ws.close(code, "closing"); } catch {}
+    if (await this.load()) this.broadcast();
+    this.closing = null;
+  }
+  async webSocketError() {
+    if (await this.load()) this.broadcast();
+  }
+
+  async alarm() {
+    const s = await this.load();
+    if (!s) return;
+    const now = Date.now();
+    if (s.status === "playing" && s.round && now >= s.round.turnEndsAt - 250) this.autoPlay();
+    else if (s.status === "roundover" && s.nextRoundAt && now >= s.nextRoundAt - 250) {
+      if (this.active().length >= 2) this.deal();
+    }
+    await this.save();
+    await this.scheduleAlarm();
+    this.broadcast();
+  }
+}

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="darkreader-lock" />
+  <meta name="theme-color" content="#0b4a2c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Declare" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" sizes="180x180" />
+  <title>Declare Online</title>
+  <link rel="stylesheet" href="/online.css?v=1" />
+</head>
+<body>
+  <div id="conn" class="conn hidden">Reconnecting…</div>
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- create -->
+  <section id="s-create" class="screen hidden">
+    <div class="wrap">
+      <a class="back" href="/">‹ Home</a>
+      <div class="logo">♠</div>
+      <h2>New online game</h2>
+      <label>Your name<input id="c-name" maxlength="20" autocomplete="off" /></label>
+      <label>Game name<input id="c-game" maxlength="30" placeholder="Friday Online" autocomplete="off" /></label>
+      <div class="two">
+        <label>Rounds
+          <select id="c-rounds"><option>5</option><option selected>10</option><option>15</option><option>20</option><option>25</option><option>30</option></select>
+        </label>
+        <label>Time per turn
+          <select id="c-turn"><option value="15">15 seconds</option><option value="30" selected>30 seconds</option><option value="45">45 seconds</option><option value="60">60 seconds</option></select>
+        </label>
+      </div>
+      <label>Wrong declare penalty<input id="c-penalty" type="number" inputmode="numeric" pattern="[0-9]*" value="80" /></label>
+      <p class="hint">Up to 6 players use 1 pack, 7 or 8 players use 2 packs. No jokers.</p>
+      <button id="btn-create" class="btn yellow big">Create and invite friends</button>
+    </div>
+  </section>
+
+  <!-- invite (opened from a shared link) -->
+  <section id="s-invite" class="screen hidden">
+    <div class="wrap">
+      <div class="logo small">♠</div>
+      <div class="invite-card" id="inv-card"></div>
+      <label id="inv-name-wrap">Your name<input id="inv-name" maxlength="20" autocomplete="off" /></label>
+      <button id="btn-join" class="btn yellow big">Join game</button>
+      <p class="hint center">No download, no sign up. Keep this page open while you play.</p>
+      <a class="foot-link" href="/">Not you? Open Declare home</a>
+    </div>
+  </section>
+
+  <!-- waiting room -->
+  <section id="s-lobby" class="screen hidden">
+    <div class="wrap">
+      <p class="center dim" id="l-title"></p>
+      <div class="code-big" id="l-code"></div>
+      <div class="row2">
+        <button class="btn light" id="btn-wa">Share on WhatsApp</button>
+        <button class="btn outline" id="btn-copy">Copy link</button>
+      </div>
+      <div class="chips" id="l-chips"></div>
+      <div class="plist" id="l-players"></div>
+      <div class="install-card hidden" id="l-install"></div>
+      <button id="btn-start" class="btn yellow big hidden">Start game</button>
+      <p id="l-wait" class="center dim hidden">Waiting for the host to start…</p>
+      <button class="btn ghost btn-leave">Leave game</button>
+    </div>
+  </section>
+
+  <!-- table -->
+  <section id="s-table" class="screen hidden table-screen">
+    <header class="top">
+      <div><b id="t-name"></b><small id="t-sub"></small></div>
+      <div class="top-btns"><button class="pill" id="btn-scores">Scores</button><button class="pill" id="btn-menu">Menu</button></div>
+    </header>
+    <div class="legend"><span><i class="d on"></i>online</span><span><i class="d weak"></i>weak</span><span><i class="d off"></i>offline</span></div>
+    <div class="opps" id="t-opps"></div>
+    <div class="felt-mid">
+      <div class="piles">
+        <button class="pile" id="t-deck"><div class="card back"></div><span id="t-deckcount"></span></button>
+        <div class="pile"><div class="open" id="t-open"></div><span id="t-openlabel"></span></div>
+      </div>
+      <div class="msg" id="t-msg"></div>
+    </div>
+    <div class="me">
+      <div class="mytimer" id="t-mytimer"><span>Your time</span><div class="tbar"><div class="fill" id="t-fill"></div></div><b id="t-secs"></b></div>
+      <div class="hand" id="t-hand"></div>
+      <div class="hint-y" id="t-hint"></div>
+      <div class="tot"><span id="t-total"></span><span id="t-handval"></span></div>
+      <div class="acts">
+        <button class="btn yellow" id="btn-discard">Discard</button>
+        <button class="btn outline" id="btn-declare">Declare</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- round result / final -->
+  <section id="s-result" class="screen hidden table-screen">
+    <header class="top">
+      <div><b id="r-name"></b><small id="r-sub"></small></div>
+      <div class="top-btns"><button class="pill" id="btn-menu2">Menu</button></div>
+    </header>
+    <div class="res">
+      <div class="banner" id="r-banner"></div>
+      <div id="r-rows"></div>
+      <div class="grid-wrap hidden" id="r-grid"></div>
+      <div class="install-card hidden" id="r-install"></div>
+      <div class="msg center" id="r-next"></div>
+    </div>
+    <div class="me">
+      <div class="acts">
+        <button class="btn light" id="btn-board">Full scoreboard</button>
+        <button class="btn yellow hidden" id="btn-next">Next round now</button>
+        <button class="btn yellow hidden" id="btn-rematch">Rematch</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- scoreboard sheet -->
+  <div id="sh-scores" class="sheet hidden"><div class="sheet-card wide">
+    <h3>Scoreboard</h3><div class="grid-wrap" id="sh-grid"></div>
+    <button class="btn light" data-close>Close</button>
+  </div></div>
+
+  <!-- menu sheet -->
+  <div id="sh-menu" class="sheet hidden"><div class="sheet-card">
+    <h3>Game <span id="m-code"></span></h3>
+    <div class="row2"><button class="btn light" id="m-wa">Share link</button><button class="btn outline" id="m-copy">Copy link</button></div>
+    <div id="m-host" class="hidden"><p class="dim small">Players: hand over hosting or remove someone who left</p><div class="plist" id="m-players"></div></div>
+    <button class="btn ghost btn-leave">Leave game</button>
+    <button class="btn light" data-close>Close</button>
+  </div></div>
+
+  <!-- add to home screen guide -->
+  <div id="sh-install" class="sheet hidden"><div class="sheet-card">
+    <img src="/apple-touch-icon.png" alt="" class="ig-icon" />
+    <h3>Add Declare to your Home Screen</h3>
+    <p class="dim small" id="ig-sub"></p>
+    <ol class="ig-steps" id="ig-steps"></ol>
+    <button class="btn light hidden" id="ig-copy">Copy link</button>
+    <button class="btn outline" data-close>Got it</button>
+  </div></div>
+
+  <script type="module" src="/online.js?v=1"></script>
+</body>
+</html>

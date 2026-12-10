@@ -19,7 +19,7 @@
   }
 
   // ---------- screens ----------
-  const screens = ["home", "setup", "join", "lobby", "game", "display"];
+  const screens = ["home", "offline", "setup", "join", "lobby", "game", "display"];
   function show(name) {
     for (const s of screens) $("screen-" + s).classList.toggle("hidden", s !== name);
     window.scrollTo(0, 0);
@@ -106,6 +106,7 @@
   $("btn-join").addEventListener("click", () => {
     const code = $("join-code").value.trim().toUpperCase();
     const name = $("join-name").value.trim();
+    if (code.length === 6) { location.href = `/online?join=${code}`; return; } // online games have 6-character codes
     if (code.length < 4) return toast("Enter the game code");
     if (!name) return toast("Enter your name");
     store(NAME, name);
@@ -117,6 +118,8 @@
 
   // ---------- rejoin ----------
   if (session) $("btn-rejoin").classList.remove("hidden");
+  try { if (JSON.parse(localStorage.getItem("declare.online"))) $("btn-rejoin-online").classList.remove("hidden"); } catch {}
+  $("btn-rejoin-online").addEventListener("click", () => { location.href = "/online"; });
   $("btn-rejoin").addEventListener("click", () => connect());
 
   document.querySelectorAll(".btn-leave").forEach((b) =>

@@ -1,0 +1,519 @@
+import { classifyDiscard, handValue, rankLabel, SUIT_SYMBOL, cardText } from "/online-rules.js";
+import { FACE } from "/faces.js";
+
+const $ = (id) => document.getElementById(id);
+const STORE = "declare.online";
+const NAME = "declare.name";
+const load = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const store = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let session = load(STORE); // { code, playerId, token }
+let S = null; // state from the server
+let ws = null;
+let retry = 0;
+let mode = null; // "peek" | "join" | "play"
+let pendingName = null;
+let offset = 0; // server clock - local clock
+let selected = new Set();
+let vibrated = false;
+
+// ---------- screens ----------
+const SCREENS = ["s-create", "s-invite", "s-lobby", "s-table", "s-result"];
+function show(id) {
+  for (const s of SCREENS) $(s).classList.toggle("hidden", s !== id);
+}
+function toast(t, ms = 3000) {
+  const el = $("toast");
+  el.textContent = t;
+  el.classList.remove("hidden");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => el.classList.add("hidden"), ms);
+}
+document.querySelectorAll(".sheet").forEach((sh) => {
+  sh.addEventListener("click", (e) => { if (e.target === sh || e.target.hasAttribute("data-close")) sh.classList.add("hidden"); });
+});
+
+// ---------- cards ----------
+const RED = { H: 1, D: 1 };
+function cardHtml(c, extra = "") {
+  const face = FACE[rankLabel(c.r)];
+  const col = RED[c.s] ? "#c62828" : "#111";
+  const inner = face
+    ? face.replace("<svg", `<svg style="color:${col}"`)
+    : `<div class="c">${rankLabel(c.r)}<em>${SUIT_SYMBOL[c.s]}</em></div>${SUIT_SYMBOL[c.s]}`;
+  return `<div class="card ${RED[c.s] ? "red" : ""} ${extra}" data-id="${c.id}">${inner}</div>`;
+}
+
+// ---------- start up ----------
+const params = new URLSearchParams(location.search);
+const joinCode = (params.get("join") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+$("c-name").value = load(NAME) || "";
+$("inv-name").value = load(NAME) || "";
+if (joinCode) {
+  history.replaceState(null, "", "/online");
+  if (session && session.code === joinCode) { mode = "play"; connect(joinCode); }
+  else { mode = "peek"; show("s-invite"); $("inv-card").innerHTML = `<div class="dim">Loading game ${esc(joinCode)}…</div>`; connect(joinCode); }
+} else if (session && !params.has("new")) {
+  mode = "play";
+  connect(session.code);
+} else {
+  show("s-create");
+}
+
+// ---------- create ----------
+$("btn-create").addEventListener("click", async () => {
+  const hostName = $("c-name").value.trim();
+  if (!hostName) return toast("Enter your name");
+  store(NAME, hostName);
+  $("btn-create").disabled = true;
+  try {
+    const res = await fetch("/api/online/create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hostName, gameName: $("c-game").value.trim(), rounds: $("c-rounds").value, turnSeconds: $("c-turn").value, penalty: $("c-penalty").value }),
+    });
+    const d = await res.json();
+    if (!res.ok || !d.code) throw new Error(d.error || "The app is still updating. Wait a minute and try again.");
+    session = { code: d.code, playerId: d.playerId, token: d.token };
+    store(STORE, session);
+    mode = "play";
+    connect(d.code);
+  } catch (e) { toast(e.message); }
+  finally { $("btn-create").disabled = false; }
+});
+
+// ---------- join ----------
+$("btn-join").addEventListener("click", () => {
+  const name = $("inv-name").value.trim();
+  if (!name) return toast("Enter your name");
+  store(NAME, name);
+  pendingName = name;
+  mode = "join";
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "join", name }));
+  else connect(joinCode || S?.code);
+});
+
+// ---------- connection ----------
+function connect(code) {
+  if (ws) { ws.onclose = null; try { ws.close(); } catch {} }
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/api/online/${code}/ws`);
+  ws.onopen = () => {
+    retry = 0;
+    $("conn").classList.add("hidden");
+    if (mode === "join" && pendingName) ws.send(JSON.stringify({ type: "join", name: pendingName }));
+    else if (mode === "play" && session) ws.send(JSON.stringify({ type: "rejoin", playerId: session.playerId, token: session.token }));
+    else ws.send(JSON.stringify({ type: "peek" }));
+  };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === "joined") {
+      session = { code: m.code, playerId: m.playerId, token: m.token };
+      store(STORE, session);
+      mode = "play";
+      pendingName = null;
+    } else if (m.type === "state") {
+      S = m.state;
+      offset = S.serverNow - Date.now();
+      render();
+    } else if (m.type === "pong") {
+      offset = m.serverNow - Date.now();
+    } else if (m.type === "error") {
+      toast(m.error);
+      if (mode === "join") mode = "peek";
+      selected.clear();
+      if (S) render();
+    } else if (m.type === "kicked") {
+      toast("You are no longer in this game");
+      goHome();
+    }
+  };
+  ws.onclose = () => {
+    if (!S && mode !== "play") {
+      if (mode === "peek") $("inv-card").innerHTML = `<div class="gn">Game not found</div><div class="dim">Check the link or ask for a new one.</div>`;
+      $("inv-name-wrap").classList.add("hidden");
+      $("btn-join").classList.add("hidden");
+      return;
+    }
+    $("conn").classList.remove("hidden");
+    retry = Math.min(retry + 1, 6);
+    setTimeout(() => connect(session?.code || S?.code || joinCode), 500 * retry);
+  };
+}
+setInterval(() => { if (ws && ws.readyState === 1) ws.send('{"type":"ping"}'); }, 5000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && (session || S) && (!ws || ws.readyState > 1)) connect(session?.code || S.code);
+});
+const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); else toast("Not connected, trying again…"); };
+
+function goHome() {
+  store(STORE, null);
+  session = null;
+  if (ws) { ws.onclose = null; try { ws.close(); } catch {} }
+  location.href = "/";
+}
+document.querySelectorAll(".btn-leave").forEach((b) => b.addEventListener("click", () => {
+  if (!session) return goHome();
+  const msg = S && S.status !== "lobby" && S.status !== "finished"
+    ? "Leave this game? You will be removed and your score so far is kept."
+    : "Leave this game?";
+  if (!confirm(msg)) return;
+  send({ type: "leave" });
+  setTimeout(goHome, 150);
+}));
+
+// ---------- helpers ----------
+const now = () => Date.now() + offset;
+const P = (id) => S.players.find((p) => p.id === id);
+const nameOf = (id) => P(id)?.name || "?";
+const me = () => (S && S.me ? P(S.me) : null);
+const isHost = () => S && S.me && S.hostId === S.me;
+const shareUrl = () => `${location.origin}/online?join=${S.code}`;
+const ord = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th");
+
+function share() {
+  const text = `Join my Declare game "${S.name}": ${shareUrl()}`;
+  location.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+async function copyLink() {
+  try { await navigator.clipboard.writeText(shareUrl()); toast("Link copied"); } catch { toast(shareUrl(), 6000); }
+}
+$("btn-wa").onclick = share; $("m-wa").onclick = share;
+$("btn-copy").onclick = copyLink; $("m-copy").onclick = copyLink;
+
+// ---------- render ----------
+function render() {
+  if (!S) return;
+  if (!S.me) return renderInvite();
+  if (S.status === "lobby") renderLobby();
+  else if (S.status === "playing") renderTable();
+  else renderResult();
+  renderMenu();
+  refreshInstall();
+}
+
+function settingsChips() {
+  const st = S.settings;
+  const n = S.players.filter((p) => !p.left).length;
+  return `<span class="chip">${st.rounds} rounds</span><span class="chip">${st.turnSeconds}s turns</span><span class="chip">Wrong declare ${st.penalty}</span><span class="chip">${n > 6 ? "2 packs" : "1 pack"}</span>`;
+}
+
+function renderInvite() {
+  show("s-invite");
+  const host = P(S.hostId);
+  const ps = S.players.filter((p) => !p.left);
+  if (S.status !== "lobby") {
+    $("inv-card").innerHTML = `<div class="gn">${esc(S.name)}</div><div class="dim">This game has already started.</div>`;
+    $("inv-name-wrap").classList.add("hidden"); $("btn-join").classList.add("hidden");
+    return;
+  }
+  $("inv-name-wrap").classList.remove("hidden"); $("btn-join").classList.remove("hidden");
+  $("inv-card").innerHTML = `<div class="dim">${esc(host ? host.name : "A friend")} invited you to play</div>
+    <div class="gn">${esc(S.name)}</div>
+    <div class="avs">${ps.map((p) => `<div class="av">${esc(p.name[0].toUpperCase())}</div>`).join("")}</div>
+    <div class="dim small">${ps.length} of 8 players in · waiting to start</div>
+    <div class="chips">${settingsChips()}</div>`;
+}
+
+function renderLobby() {
+  show("s-lobby");
+  $("l-title").textContent = `${S.name} · waiting room`;
+  $("l-code").textContent = S.code;
+  $("l-chips").innerHTML = settingsChips();
+  const ps = S.players.filter((p) => !p.left);
+  $("l-players").innerHTML = ps.map((p) => `<div class="pl"><div class="av">${esc(p.name[0].toUpperCase())}</div><span class="nm">${esc(p.name)}</span>
+    ${p.id === S.hostId ? "<em>host</em>" : ""}${p.id === S.me ? "<em>you</em>" : ""}
+    ${isHost() && p.id !== S.me ? `<button class="btn small outline" data-kick="${p.id}">Remove</button>` : ""}
+    <i class="d ${p.net}"></i></div>`).join("") +
+    (ps.length < 8 ? `<div class="pl" style="opacity:.5"><div class="av">+</div><span class="nm">Waiting for players…</span></div>` : "");
+  $("l-players").querySelectorAll("[data-kick]").forEach((b) => (b.onclick = () => { if (confirm(`Remove ${nameOf(b.dataset.kick)}?`)) send({ type: "kick", playerId: b.dataset.kick }); }));
+  $("btn-start").classList.toggle("hidden", !isHost());
+  $("btn-start").textContent = ps.length < 2 ? "Waiting for at least 2 players" : `Start game (${ps.length} players)`;
+  $("btn-start").disabled = ps.length < 2;
+  $("l-wait").classList.toggle("hidden", isHost());
+}
+$("btn-start").onclick = () => send({ type: "start" });
+
+// ----- table -----
+function ring(frac, color) {
+  const c = 2 * Math.PI * 20;
+  return `<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="20" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="4"/>${frac > 0 ? `<circle cx="22" cy="22" r="20" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${c * frac} ${c}"/>` : ""}</svg>`;
+}
+
+function renderTable() {
+  show("s-table");
+  const R = S.round;
+  const myTurn = R.turnPid === S.me;
+  const turnName = nameOf(R.turnPid);
+  $("t-name").textContent = S.name;
+  $("t-sub").textContent = `Round ${R.n} of ${S.settings.rounds} · code ${S.code}`;
+
+  // opponents in turn order, starting after me
+  const order = R.order.filter((id) => id !== S.me);
+  const myIdx = R.order.indexOf(S.me);
+  if (myIdx >= 0) { order.length = 0; for (let i = 1; i < R.order.length; i++) order.push(R.order[(myIdx + i) % R.order.length]); }
+  $("t-opps").innerHTML = order.map((id) => {
+    const p = P(id);
+    const turn = id === R.turnPid;
+    const netIcon = p.net === "on" ? "✓" : p.net === "off" ? "✕" : "!";
+    let st = "";
+    if (p.left) st = `<div class="st bad">left</div>`;
+    else if (turn) st = `<div class="st" data-countdown>${Math.max(0, Math.ceil((R.turnEndsAt - now()) / 1000))}s</div>`;
+    else if (p.net === "off") st = `<div class="st bad">offline</div>`;
+    else if (p.net === "weak") st = `<div class="st warn">reconnecting</div>`;
+    else if (p.away) st = `<div class="st warn">away</div>`;
+    else st = `<div class="st"></div>`;
+    return `<div class="opp ${turn ? "turn" : ""} ${p.left ? "left" : ""}" data-pid="${id}"><span class="net ${p.left ? "off" : p.net}">${p.left ? "✕" : netIcon}</span>
+      <div class="ring">${ring(0)}<div class="av">${esc(p.name[0].toUpperCase())}</div></div>
+      <div class="nm">${esc(p.name)}</div><div class="meta">${p.cards} cards · ${p.total} pts</div>${st}</div>`;
+  }).join("");
+
+  // piles
+  const canPick = myTurn && R.phase === "pick";
+  $("t-deck").classList.toggle("can", canPick);
+  $("t-deckcount").textContent = `Deck · ${R.deckCount}`;
+  $("t-open").classList.toggle("can", canPick);
+  $("t-open").innerHTML = R.open.map((c) => cardHtml(c)).join("");
+  $("t-openlabel").textContent = R.openFrom ? (R.openFrom === S.me ? "Your discard" : `${nameOf(R.openFrom)}'s discard`) : "Open card";
+
+  // message
+  const declOpen = R.turnsTaken >= R.declareAfter;
+  let msg;
+  if (myTurn && R.phase === "discard") {
+    msg = `<b>Your turn.</b> Step 1: tap cards to discard. Step 2: take a card from the deck or ${R.openFrom ? esc(nameOf(R.openFrom)) + "'s discard" : "the open card"}.
+      <span class="sub">${declOpen ? "You can declare now instead of discarding." : "Declaring opens once everyone has had a turn."} If time runs out, your highest card is discarded and you draw from the deck.</span>`;
+  } else if (myTurn) {
+    msg = `<b>Now pick one card:</b> tap the deck or one of the open cards.<span class="sub">You discarded ${R.pending.map(cardText).join(" ")}</span>`;
+  } else {
+    const p = P(R.turnPid);
+    msg = `<b>${esc(turnName)} is playing.</b>` +
+      (R.phase === "pick" && R.pending.length ? ` Discarded ${R.pending.map(cardText).join(" ")}, now picking.` : "") +
+      (p.net === "off" ? `<span class="sub">${esc(turnName)} is offline. Their move is played for them when the timer runs out.</span>` : "") +
+      (R.lastAction?.text && R.phase !== "pick" ? `<span class="sub">${esc(R.lastAction.text)}</span>` : "");
+  }
+  $("t-msg").innerHTML = msg;
+
+  // my hand
+  const hand = R.hand || [];
+  for (const id of [...selected]) if (!hand.some((c) => c.id === id)) selected.delete(id);
+  if (!(myTurn && R.phase === "discard")) selected.clear();
+  const canSelect = myTurn && R.phase === "discard";
+  $("t-hand").classList.toggle("locked", !canSelect);
+  $("t-hand").classList.toggle("many", hand.length > 8);
+  $("t-hand").innerHTML = hand.map((c) => cardHtml(c, selected.has(c.id) ? "sel" : "")).join("");
+  updateSelectionUI();
+  const mine = me();
+  $("t-total").textContent = `You · total so far ${mine ? mine.total : 0} pts`;
+  $("t-handval").textContent = `Hand now: ${handValue(hand)}`;
+  $("t-mytimer").style.visibility = myTurn ? "visible" : "hidden";
+  $("btn-declare").disabled = !(myTurn && R.phase === "discard" && declOpen);
+  if (!myTurn) vibrated = false;
+  tick();
+}
+
+function updateSelectionUI() {
+  const R = S.round;
+  const myTurn = R && R.turnPid === S.me && R.phase === "discard";
+  const cards = (R?.hand || []).filter((c) => selected.has(c.id));
+  const hint = $("t-hint");
+  const btn = $("btn-discard");
+  if (!myTurn) {
+    hint.textContent = R && R.turnPid === S.me ? "Tap the deck or an open card" : "";
+    hint.classList.remove("bad");
+    btn.textContent = "Discard";
+    btn.disabled = true;
+    return;
+  }
+  if (!cards.length) {
+    hint.textContent = "Tap one or more cards to discard";
+    hint.classList.remove("bad");
+    btn.textContent = "Discard";
+    btn.disabled = true;
+    return;
+  }
+  const k = classifyDiscard(cards);
+  hint.textContent = k.ok ? `Selected: ${cards.map(cardText).join(" ")} · ${k.label} ✓` : k.reason;
+  hint.classList.toggle("bad", !k.ok);
+  btn.textContent = `Discard ${cards.length}`;
+  btn.disabled = !k.ok;
+}
+
+$("t-hand").addEventListener("click", (e) => {
+  const el = e.target.closest(".card");
+  const R = S?.round;
+  if (!el || !R || R.turnPid !== S.me || R.phase !== "discard") return;
+  const id = Number(el.dataset.id);
+  selected.has(id) ? selected.delete(id) : selected.add(id);
+  el.classList.toggle("sel", selected.has(id));
+  updateSelectionUI();
+});
+$("btn-discard").onclick = () => {
+  if (!selected.size) return;
+  send({ type: "discard", ids: [...selected] });
+  selected.clear();
+};
+$("btn-declare").onclick = () => {
+  const v = handValue(S.round.hand || []);
+  if (confirm(`Declare with ${v} points? If someone has fewer points, you get ${S.settings.penalty}.`)) send({ type: "declare" });
+};
+$("t-deck").onclick = () => {
+  const R = S?.round;
+  if (R && R.turnPid === S.me && R.phase === "pick") send({ type: "pick", from: "deck" });
+};
+$("t-open").addEventListener("click", (e) => {
+  const el = e.target.closest(".card");
+  const R = S?.round;
+  if (el && R && R.turnPid === S.me && R.phase === "pick") send({ type: "pick", from: "open", cardId: Number(el.dataset.id) });
+});
+
+// timers: my bar, opponent rings, round countdown
+function tick() {
+  if (!S) return;
+  if (S.status === "playing" && S.round) {
+    const R = S.round;
+    const total = (P(R.turnPid)?.away ? 3 : S.settings.turnSeconds) * 1000;
+    const left = Math.max(0, R.turnEndsAt - now());
+    const frac = Math.min(1, left / total);
+    const secs = Math.ceil(left / 1000);
+    const low = secs <= 10;
+    if (R.turnPid === S.me) {
+      $("t-fill").style.width = `${frac * 100}%`;
+      $("t-fill").classList.toggle("low", low);
+      $("t-secs").textContent = `${secs}s`;
+      $("t-secs").classList.toggle("low", low);
+      if (low && !vibrated && secs > 0) { vibrated = true; try { navigator.vibrate?.([120, 80, 120]); } catch {} }
+    }
+    const tile = document.querySelector(`.opp[data-pid="${R.turnPid}"]`);
+    if (tile) {
+      tile.querySelector(".ring svg").outerHTML = ring(frac, low ? "#ff5a4e" : "#ffd54a");
+      const cd = tile.querySelector("[data-countdown]");
+      if (cd) cd.textContent = `${secs}s`;
+    }
+  } else if (S.status === "roundover" && S.nextRoundAt) {
+    const secs = Math.max(0, Math.ceil((S.nextRoundAt - now()) / 1000));
+    $("r-next").textContent = `Next round starts in ${secs}s`;
+  }
+}
+setInterval(tick, 250);
+
+// ----- results -----
+function gridHtml() {
+  const cols = S.players.filter((p) => !p.left).concat(S.players.filter((p) => p.left));
+  const act = S.players.filter((p) => !p.left);
+  const sorted = [...act].sort((a, b) => a.total - b.total);
+  const place = {};
+  sorted.forEach((p, i) => (place[p.id] = i && p.total === sorted[i - 1].total ? place[sorted[i - 1].id] : i + 1));
+  const best = sorted[0]?.total;
+  let h = `<table class="sg"><thead><tr><th class="rl">Round</th>${cols.map((p) => `<th class="${p.left ? "gone" : ""}">${esc(p.name)}</th>`).join("")}</tr></thead><tbody>`;
+  for (let i = 0; i < S.settings.rounds; i++) {
+    const r = S.results[i];
+    h += `<tr><th>Round ${i + 1}</th>${cols.map((p) => {
+      if (!r) return `<td class="${p.left ? "gone" : ""}"></td>`;
+      const v = r.final[p.id];
+      let cls = p.left ? "gone" : "";
+      let tag = "";
+      if (r.declarer === p.id) { cls += r.result === "won" ? " ok" : " bad"; tag = `<span class="dtag">D</span>`; }
+      return `<td class="${cls}">${v ?? "–"}${tag}</td>`;
+    }).join("")}</tr>`;
+  }
+  h += `</tbody><tfoot><tr><th>Total</th>${cols.map((p) => p.left
+    ? `<td class="gone">${p.total}<span class="rank">left</span></td>`
+    : `<td class="${S.results.length && p.total === best ? "lead" : ""}">${p.total}${S.results.length ? `<span class="rank">${ord(place[p.id])}</span>` : ""}</td>`).join("")}</tr></tfoot></table>`;
+  return h;
+}
+$("btn-scores").onclick = $("btn-board").onclick = () => { $("sh-grid").innerHTML = gridHtml(); $("sh-scores").classList.remove("hidden"); };
+
+function renderResult() {
+  show("s-result");
+  const r = S.lastResult;
+  const finished = S.status === "finished";
+  $("r-name").textContent = S.name;
+  $("r-sub").textContent = finished ? `Final · ${S.results.length} rounds` : `Round ${r?.n} of ${S.settings.rounds} · results`;
+  const act = S.players.filter((p) => !p.left);
+  if (finished) {
+    const best = Math.min(...act.map((p) => p.total));
+    const winners = act.filter((p) => p.total === best).map((p) => p.name);
+    $("r-banner").className = "banner";
+    $("r-banner").innerHTML = `<div>Winner${winners.length > 1 ? "s" : ""}</div><div class="wname">${esc(winners.join(" & ") || "–")}</div><div>${best} points after ${S.results.length} rounds</div>`;
+  } else if (r) {
+    const lowest = Math.min(...Object.values(r.raw));
+    $("r-banner").className = "banner" + (r.result === "won" ? "" : " bad");
+    $("r-banner").innerHTML = `<div>${esc(nameOf(r.declarer))} declared</div><b>${r.result === "won" ? "Right declare, scores 0" : `Wrong declare, ${r.final[r.declarer]} points`}</b><div style="font-size:13px">Lowest hand: ${lowest} points</div>`;
+  }
+  if (r && r.hands) {
+    const ids = Object.keys(r.hands).sort((a, b) => (a === r.declarer ? -1 : b === r.declarer ? 1 : r.raw[a] - r.raw[b]));
+    const lowestOther = (id) => Math.min(...Object.entries(r.raw).filter(([k]) => k !== r.declarer).map(([, v]) => v));
+    $("r-rows").innerHTML = (finished ? `<p class="dim small" style="margin:6px 0">Last round</p>` : "") + ids.map((id) => {
+      let tag = "";
+      if (id === r.declarer) tag = "declared";
+      else if (r.result === "won" && r.raw[id] === r.raw[r.declarer]) tag = `tied at ${r.raw[id]}`;
+      const cls = id === r.declarer ? (r.result === "won" ? "ok" : "bad") : "";
+      return `<div class="rrow"><div class="who">${esc(nameOf(id))}${id === S.me ? " (you)" : ""}<small>${tag}</small></div><div class="mini">${r.hands[id].map((c) => cardHtml(c)).join("")}</div><div class="pts ${cls}">${r.final[id]}</div></div>`;
+    }).join("");
+    void lowestOther;
+  } else $("r-rows").innerHTML = "";
+  $("r-grid").classList.toggle("hidden", !finished);
+  if (finished) $("r-grid").innerHTML = gridHtml();
+  $("r-next").classList.toggle("hidden", finished);
+  $("btn-next").classList.toggle("hidden", finished || !isHost());
+  $("btn-rematch").classList.toggle("hidden", !finished || !isHost());
+  tick();
+}
+$("btn-next").onclick = () => send({ type: "next" });
+$("btn-rematch").onclick = () => { if (confirm("Start a new game with the same players?")) send({ type: "rematch" }); };
+$("btn-menu").onclick = $("btn-menu2").onclick = () => $("sh-menu").classList.remove("hidden");
+
+function renderMenu() {
+  $("m-code").textContent = S.code;
+  $("m-host").classList.toggle("hidden", !isHost());
+  if (!isHost()) return;
+  $("m-players").innerHTML = S.players.filter((p) => !p.left && p.id !== S.me).map((p) =>
+    `<div class="pl"><span class="nm">${esc(p.name)}</span><button class="btn small light" data-host="${p.id}">Make host</button><button class="btn small outline" data-rm="${p.id}">Remove</button></div>`).join("") || `<p class="dim small">No other players yet.</p>`;
+  $("m-players").querySelectorAll("[data-host]").forEach((b) => (b.onclick = () => { if (confirm(`Make ${nameOf(b.dataset.host)} the host?`)) { send({ type: "makeHost", playerId: b.dataset.host }); $("sh-menu").classList.add("hidden"); } }));
+  $("m-players").querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { if (confirm(`Remove ${nameOf(b.dataset.rm)}? Their score so far is kept.`)) { send({ type: "kick", playerId: b.dataset.rm }); $("sh-menu").classList.add("hidden"); } }));
+}
+
+// ---------- add to home screen ----------
+const ua = navigator.userAgent;
+const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/.test(ua);
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|Snapchat|; wv\)/.test(ua) || (isIOS && !/Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua));
+let deferred = null;
+const DISMISS = "declare.installDismissed";
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; refreshInstall(); });
+window.addEventListener("appinstalled", () => { deferred = null; refreshInstall(); toast("Declare is on your Home Screen"); });
+const canOffer = () => !standalone() && (isIOS || isAndroid || deferred);
+const dismissed = () => { const t = load(DISMISS); return t && Date.now() - t < 7 * 86400000; };
+function refreshInstall() {
+  for (const [id, when] of [["l-install", "lobby"], ["r-install", "finished"]]) {
+    const c = $(id);
+    const due = canOffer() && !dismissed() && S && S.me && S.status === when;
+    c.classList.toggle("hidden", !due);
+    if (due && !c.dataset.ready) {
+      c.innerHTML = `<img src="/apple-touch-icon.png" alt=""><div class="t"><b>Add Declare to your Home Screen</b><small>One tap to play next time. No download.</small></div><button class="btn small yellow" data-add>Add</button><button class="x" data-x aria-label="Not now">×</button>`;
+      c.querySelector("[data-add]").onclick = startInstall;
+      c.querySelector("[data-x]").onclick = () => { store(DISMISS, Date.now()); refreshInstall(); };
+      c.dataset.ready = "1";
+    }
+  }
+}
+const SHARE_ICON = '<svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+async function startInstall() {
+  if (deferred) { deferred.prompt(); try { await deferred.userChoice; } catch {} deferred = null; refreshInstall(); return; }
+  let steps, sub = "No download, no app store. It opens full screen like an app.", copy = false;
+  if (inApp) {
+    sub = "This page is open inside another app, which cannot add it to your Home Screen.";
+    steps = isIOS ? ["Tap Copy link below", "Open <b>Safari</b> and paste the link", `Tap Share ${SHARE_ICON} then <b>Add to Home Screen</b>`]
+      : ["Tap the ⋮ menu and choose <b>Open in Chrome</b>", "In Chrome, tap ⋮ then <b>Add to Home screen</b>"];
+    copy = isIOS;
+  } else if (isIOS) steps = [`Tap the Share button ${SHARE_ICON}`, "Tap <b>Add to Home Screen</b>", "Tap <b>Add</b>"];
+  else steps = ["Tap your browser's ⋮ menu", "Tap <b>Add to Home screen</b> or <b>Install app</b>", "Confirm"];
+  $("ig-sub").textContent = sub;
+  $("ig-steps").innerHTML = steps.map((x) => `<li><span>${x}</span></li>`).join("");
+  $("ig-copy").classList.toggle("hidden", !copy);
+  $("sh-install").classList.remove("hidden");
+}
+$("ig-copy").onclick = async () => { try { await navigator.clipboard.writeText(location.origin + "/"); toast("Link copied"); } catch {} };

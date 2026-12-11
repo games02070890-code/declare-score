@@ -155,6 +155,7 @@ export class Table extends DurableObject {
         open: R.open,
         openFrom: R.openFrom,
         pending: R.pending,
+        matched: !!R.matched,
         turnPid: this.turnPid(),
         phase: R.phase,
         turnEndsAt: R.turnEndsAt,
@@ -253,6 +254,8 @@ export class Table extends DurableObject {
     R.hands[pid] = hand.filter((c) => !pickIds.includes(c.id));
     R.pending = cards;
     R.phase = "pick";
+    // house rule: throwing the same rank as an open card means you don't have to pick
+    R.matched = (k.kind === "single" || k.kind === "set") && R.open.some((c) => c.r === cards[0].r);
     R.lastAction = { pid, text: `${this.player(pid).name} discarded ${cards.map(cardText).join(" ")}` };
     return null;
   }
@@ -280,11 +283,26 @@ export class Table extends DurableObject {
     R.open = R.pending;
     R.openFrom = pid;
     R.pending = [];
+    R.matched = false;
     const name = this.player(pid).name;
     R.lastAction = {
       pid,
       text: `${R.lastAction?.pid === pid ? R.lastAction.text + ", " : name + " "}picked ${from === "open" ? cardText(card) : "from the deck"}`,
     };
+    this.nextTurn();
+    return null;
+  }
+
+  // end the turn without picking (only after a matching discard)
+  doSkip(pid) {
+    const R = this.state.round;
+    if (!R.matched) return "You need to pick a card.";
+    R.pile.push(...R.open);
+    R.open = R.pending;
+    R.openFrom = pid;
+    R.pending = [];
+    R.matched = false;
+    R.lastAction = { pid, text: `${R.lastAction.text}, matched the open card, no pick` };
     this.nextTurn();
     return null;
   }
@@ -328,7 +346,8 @@ export class Table extends DurableObject {
       const top = hand.reduce((a, c) => (c.r > a.r ? c : a), hand[0]);
       this.doDiscard(pid, [top.id]);
     }
-    this.doPick(pid, "deck");
+    if (R.matched) this.doSkip(pid);
+    else this.doPick(pid, "deck");
     R.lastAction = { pid, text: `${p.name} ran out of time: ${R.lastAction.text.replace(p.name + " ", "")}` };
   }
 
@@ -425,6 +444,14 @@ export class Table extends DurableObject {
         if (!mine()) return fail("It's not your turn.");
         if (s.round.phase !== "pick") return fail("Discard first, then pick.");
         const err = this.doPick(me.id, m.from === "open" ? "open" : "deck", m.cardId);
+        if (err) return fail(err);
+        acted();
+        break;
+      }
+      case "skip": {
+        if (!mine()) return fail("It's not your turn.");
+        if (s.round.phase !== "pick") return fail("Discard first.");
+        const err = this.doSkip(me.id);
         if (err) return fail(err);
         acted();
         break;

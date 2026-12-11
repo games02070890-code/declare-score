@@ -282,7 +282,9 @@ function renderTable() {
   let msg;
   if (myTurn && R.phase === "discard") {
     msg = `<b>Your turn.</b> Step 1: tap cards to discard. Step 2: take a card from the deck or ${R.openFrom ? esc(nameOf(R.openFrom)) + "'s discard" : "the open card"}.
-      <span class="sub">${declOpen ? "You can declare now instead of discarding." : "Declaring opens once everyone has had a turn."} If time runs out, your highest card is discarded and you draw from the deck.</span>`;
+      <span class="sub">${declOpen ? "You can declare now instead of discarding. " : ""}Throw the same rank as the open card and you don't have to pick. If time runs out, your highest card is discarded and you draw from the deck.</span>`;
+  } else if (myTurn && R.matched) {
+    msg = `<b>You matched the open card!</b> No need to pick. Tap <b>Done</b>, or pick a card if you want one.<span class="sub">You discarded ${R.pending.map(cardText).join(" ")}</span>`;
   } else if (myTurn) {
     msg = `<b>Now pick one card:</b> tap the deck or one of the open cards.<span class="sub">You discarded ${R.pending.map(cardText).join(" ")}</span>`;
   } else {
@@ -307,7 +309,9 @@ function renderTable() {
   $("t-total").textContent = `You · total so far ${mine ? mine.total : 0} pts`;
   $("t-handval").textContent = `Hand now: ${handValue(hand)}`;
   $("t-mytimer").style.visibility = myTurn ? "visible" : "hidden";
-  $("btn-declare").disabled = !(myTurn && R.phase === "discard" && declOpen);
+  // Declare only appears once everyone has had their first turn
+  $("btn-declare").classList.toggle("hidden", !declOpen);
+  $("btn-declare").disabled = !(myTurn && R.phase === "discard");
   if (!myTurn) vibrated = false;
   tick();
 }
@@ -319,12 +323,14 @@ function updateSelectionUI() {
   const hint = $("t-hint");
   const btn = $("btn-discard");
   if (!myTurn) {
-    hint.textContent = R && R.turnPid === S.me ? "Tap the deck or an open card" : "";
+    const picking = R && R.turnPid === S.me && R.phase === "pick";
+    hint.textContent = picking ? (R.matched ? "Matched, no pick needed" : "Tap the deck or an open card") : "";
     hint.classList.remove("bad");
-    btn.textContent = "Discard";
-    btn.disabled = true;
+    if (picking && R.matched) { btn.textContent = "Done, no pick"; btn.disabled = false; btn.dataset.skip = "1"; }
+    else { btn.textContent = "Discard"; btn.disabled = true; delete btn.dataset.skip; }
     return;
   }
+  delete btn.dataset.skip;
   if (!cards.length) {
     hint.textContent = "Tap one or more cards to discard";
     hint.classList.remove("bad");
@@ -333,7 +339,8 @@ function updateSelectionUI() {
     return;
   }
   const k = classifyDiscard(cards);
-  hint.textContent = k.ok ? `Selected: ${cards.map(cardText).join(" ")} · ${k.label} ✓` : k.reason;
+  const match = k.ok && (k.kind === "single" || k.kind === "set") && R.open.some((c) => c.r === cards[0].r);
+  hint.textContent = k.ok ? `Selected: ${cards.map(cardText).join(" ")} · ${k.label} ✓${match ? " · matches the open card, no pick needed" : ""}` : k.reason;
   hint.classList.toggle("bad", !k.ok);
   btn.textContent = `Discard ${cards.length}`;
   btn.disabled = !k.ok;
@@ -349,6 +356,7 @@ $("t-hand").addEventListener("click", (e) => {
   updateSelectionUI();
 });
 $("btn-discard").onclick = () => {
+  if ($("btn-discard").dataset.skip) { send({ type: "skip" }); return; }
   if (!selected.size) return;
   send({ type: "discard", ids: [...selected] });
   selected.clear();

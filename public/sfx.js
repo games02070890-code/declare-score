@@ -19,7 +19,7 @@ function ac() {
   return ctx;
 }
 // iPhones only allow sound after a tap: unlock on the first touch
-export function unlock() { ac(); }
+export function unlock() { ac(); preload(); }
 ["pointerdown", "touchstart", "keydown"].forEach((e) => window.addEventListener(e, unlock, { once: true, passive: true }));
 export function setMuted(m) { muted = m; if (master) master.gain.value = m ? 0 : 0.9; }
 
@@ -177,13 +177,43 @@ export function applause(seconds = 3, density = 26) {
   cg.gain.exponentialRampToValueAtTime(0.0001, t0 + seconds);
   crowd.start(t0); crowd.stop(t0 + seconds + 0.1);
 }
-// right declare: horn, then the crowd claps
+// ---------- recorded sounds (Pixabay, mixed for Declare) ----------
+const FILES = { right: "/sounds/right-declare.mp3", winner: "/sounds/game-winner.mp3?v=2" };
+const buffers = {};
+let preloading = null;
+export function preload() {
+  const c = ac(); if (!c || preloading) return preloading;
+  preloading = Promise.all(Object.entries(FILES).map(async ([k, url]) => {
+    try {
+      const data = await (await fetch(url)).arrayBuffer();
+      buffers[k] = await new Promise((res, rej) => c.decodeAudioData(data, res, rej));
+    } catch {}
+  }));
+  return preloading;
+}
+function playBuffer(k) {
+  const c = ac(); if (!c || muted || !buffers[k]) return false;
+  const src = c.createBufferSource(); src.buffer = buffers[k];
+  src.connect(master); src.start();
+  return true;
+}
+// right declare: stadium air horn, then the crowd cheers and claps
 export function rightDeclare() {
+  if (playBuffer("right")) return;
+  if (preloading && !buffers.right) { preloading.then(() => playBuffer("right") || rightDeclareSynth()); return; }
+  rightDeclareSynth();
+}
+function rightDeclareSynth() {
   airHorn([0.9]);
   setTimeout(() => applause(3.2, 28), 250);
 }
-// game winner: three horn blasts and a long standing ovation
+// game winner: three horn blasts and a big crowd roar
 export function gameWinner() {
+  if (playBuffer("winner")) return;
+  if (preloading && !buffers.winner) { preloading.then(() => playBuffer("winner") || gameWinnerSynth()); return; }
+  gameWinnerSynth();
+}
+function gameWinnerSynth() {
   airHorn([0.3, 0.3, 1.3]);
   setTimeout(() => applause(5.5, 40), 400);
 }
@@ -244,69 +274,29 @@ export function sadTrombone() {
   }
 }
 
-// ---------- background music: upbeat party loop at 124 BPM (off by default) ----------
+// ---------- background music: party track (Pixabay), looped, off by default ----------
 let music = null;
-export function startMusic() {
+export function startMusic(volume = 0.35) {
   const c = ac(); if (!c || music) return;
-  const out = c.createGain(); out.gain.value = 0.32; out.connect(master);
-  const comp = c.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 4; comp.connect(out);
-  const bpm = 124, beat = 60 / bpm, step = beat / 4; // 16th notes
-  // A minor party progression: Am F C G
-  const roots = [110, 87.31, 130.81, 98];
-  const chords = [[220, 261.6, 329.6], [174.6, 220, 261.6], [261.6, 329.6, 392], [196, 246.9, 293.7]];
-  let next = c.currentTime + 0.1, n = 0;
-  const kick = (t) => {
-    const o = c.createOscillator(), g = c.createGain();
-    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
-    o.connect(g).connect(comp); env(g, t, 0.002, 1.0, 0.02, 0.22); o.start(t); o.stop(t + 0.3);
-  };
-  const clap = (t) => {
-    for (let k = 0; k < 3; k++) {
-      const s2 = noise(), f = c.createBiquadFilter(), g = c.createGain();
-      f.type = "bandpass"; f.frequency.value = 1500; f.Q.value = 1;
-      s2.connect(f).connect(g).connect(comp); env(g, t + k * 0.012, 0.001, 0.5, 0.005, 0.12);
-      s2.start(t + k * 0.012, Math.random()); s2.stop(t + 0.2);
-    }
-  };
-  const hat = (t, open) => {
-    const s2 = noise(), f = c.createBiquadFilter(), g = c.createGain();
-    f.type = "highpass"; f.frequency.value = 8000;
-    s2.connect(f).connect(g).connect(comp); env(g, t, 0.001, open ? 0.22 : 0.12, 0.005, open ? 0.14 : 0.03);
-    s2.start(t, Math.random()); s2.stop(t + 0.25);
-  };
-  const bass = (t, fq) => {
-    const o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
-    o.type = "sawtooth"; o.frequency.value = fq;
-    f.type = "lowpass"; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(200, t + step * 1.8); f.Q.value = 6;
-    o.connect(f).connect(g).connect(comp); env(g, t, 0.005, 0.5, step * 1.2, 0.05); o.start(t); o.stop(t + step * 2);
-  };
-  const stab = (t, notes) => {
-    for (const fq of notes) for (const det of [-7, 7]) {
-      const o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
-      o.type = "sawtooth"; o.frequency.value = fq * 2; o.detune.value = det;
-      f.type = "lowpass"; f.frequency.value = 2600;
-      o.connect(f).connect(g).connect(comp); env(g, t, 0.004, 0.08, step * 0.6, 0.12); o.start(t); o.stop(t + step * 2);
-    }
-  };
-  const schedule = () => {
-    while (next < c.currentTime + 0.25) {
-      const pos = n % 16, bar = Math.floor(n / 16) % 4;
-      if (pos % 4 === 0) kick(next);
-      if (pos === 4 || pos === 12) clap(next);
-      if (pos % 4 === 2) hat(next, true); else if (pos % 2 === 1) hat(next, false);
-      if (pos % 4 === 2 || pos === 15) bass(next, roots[bar]);
-      if (pos === 2 || pos === 7 || pos === 10) stab(next, chords[bar]);
-      next += step; n++;
-    }
-  };
-  schedule();
-  music = { out, timer: setInterval(schedule, 60) };
+  const el = new Audio("/sounds/party-music.mp3");
+  el.loop = true; el.preload = "auto"; el.crossOrigin = "anonymous"; el.setAttribute("playsinline", "");
+  let gain = null;
+  try {
+    const srcNode = c.createMediaElementSource(el);
+    gain = c.createGain(); gain.gain.value = volume;
+    srcNode.connect(gain).connect(master);
+  } catch { el.volume = volume; }
+  el.play().catch(() => {});
+  music = { el, gain };
 }
 export function stopMusic() {
   if (!music) return;
-  clearInterval(music.timer);
-  const { out } = music;
-  try { out.gain.setTargetAtTime(0, ctx.currentTime, 0.1); setTimeout(() => out.disconnect(), 600); } catch {}
+  const { el, gain } = music;
   music = null;
+  try {
+    if (gain) { gain.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => el.pause(), 700); }
+    else el.pause();
+  } catch { el.pause(); }
 }
+export const musicOn = () => !!music;
 export const vibrate = (p) => { try { navigator.vibrate?.(p); } catch {} };

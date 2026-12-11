@@ -46,9 +46,9 @@
 
     <div class="sec">Big moments</div>
     <div class="grid2">
-      <button class="btn yellow" id="b-right">Right declare<br><small>air horn + confetti</small></button>
+      <button class="btn yellow" id="b-right">Right declare<br><small>air horn + clapping</small></button>
       <button class="btn light" id="b-wrong">Wrong declare<br><small>baby cry + 😭</small></button>
-      <button class="btn yellow" id="b-win">Game winner<br><small>3 horns + crown</small></button>
+      <button class="btn yellow" id="b-win">Game winner<br><small>horns + ovation</small></button>
       <button class="btn light" id="b-last">Last place<br><small>wah wah + 🤡</small></button>
     </div>
     <div class="sec">Small moments</div>
@@ -63,8 +63,8 @@
   </div>
 
   <script type="module">
-    import * as sfx from "/sfx.js";
-    import * as fx from "/fx.js";
+    import * as sfx from "/sfx.js?v=3";
+    import * as fx from "/fx.js?v=2";
     const $ = (id) => document.getElementById(id);
     const tile = (n) => document.querySelector(`.opp[data-n="${n}"]`);
     const cap = (t) => ($("caption").innerHTML = t);
@@ -79,7 +79,7 @@
 
     $("b-right").onclick = () => {
       cap("<b>Saurabh declared</b> with 4 points, lowest at the table");
-      sfx.airHorn([0.6]); fx.confetti(160);
+      sfx.rightDeclare(); fx.confetti(160);
       const t = tile(0); t.classList.add("turn"); t.querySelector(".tile-pts").textContent = "0"; fx.pop(t.querySelector(".tile-pts"));
       sfx.vibrate([80, 60, 80]);
       setTimeout(() => { t.classList.remove("turn"); t.querySelector(".tile-pts").textContent = "4"; }, 3000);
@@ -94,7 +94,7 @@
     };
     $("b-win").onclick = () => {
       cap("<b>Bina wins the game!</b> Lowest total after 10 rounds");
-      sfx.airHorn([0.25, 0.25, 0.9]);
+      sfx.gameWinner();
       fx.confetti(140); setTimeout(() => fx.confetti(120, 1.3), 600); setTimeout(() => fx.confetti(120, 1.3), 1300);
       const c = fx.crown(tile(2)); setTimeout(() => c.remove(), 4000);
     };
@@ -132,7 +132,7 @@
     $("b-music").onclick = () => {
       if (mode !== "all") return cap("Switch to 🔊 All sounds to hear the music");
       if ($("b-music").dataset.on) { sfx.stopMusic(); delete $("b-music").dataset.on; $("b-music").textContent = "Background music"; cap("Music off"); }
-      else { sfx.startMusic(); $("b-music").dataset.on = "1"; $("b-music").textContent = "Stop music"; cap("Soft lounge music, off by default in games"); }
+      else { sfx.startMusic(); $("b-music").dataset.on = "1"; $("b-music").textContent = "Stop music"; cap("Party music, off by default in games so it doesn\u2019t drown out your WhatsApp call"); }
     };
   </script>
 </body>

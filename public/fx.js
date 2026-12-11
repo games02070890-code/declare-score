@@ -106,3 +106,60 @@ export function fly(fromEl, toEl, html, ms = 450) {
   e.animate([{ transform: "translate(0,0) rotate(0)" }, { transform: `translate(${b.left - a.left}px,${b.top - a.top}px) rotate(${(Math.random() - 0.5) * 30}deg)` }], { duration: ms, easing: "cubic-bezier(.2,.8,.3,1)", fill: "forwards" });
   setTimeout(() => e.remove(), ms + 50);
 }
+
+// ---------- moments timed to their sounds ----------
+const at = (ms, fn) => setTimeout(fn, ms);
+
+// wrong declare, timed to the losing horn (4.4 s):
+// "wah" 0.0s, "wah" 0.3s, "wah" 0.6s, long sad note 1.5s to 3.2s, fade to 4.3s
+export function wrongDeclareFx(target, onScore) {
+  const total = 4400;
+  const r = target.getBoundingClientRect();
+  const e = document.createElement("div");
+  e.textContent = "😭";
+  e.style.cssText = `position:fixed;left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;font-size:${Math.max(56, Math.min(r.width, 120))}px;z-index:60;pointer-events:none;transform:translate(-50%,-50%);line-height:1`;
+  document.body.appendChild(e);
+  const k = (ms) => ms / total;
+  if (!reduce()) {
+    e.animate([
+      { offset: 0, transform: "translate(-50%,-240%) scale(.7)", opacity: 0 },
+      { offset: k(180), transform: "translate(-50%,-50%) scale(1.15)", opacity: 1 },  // lands on wah 1
+      { offset: k(300), transform: "translate(-50%,-50%) scale(.95)" },
+      { offset: k(380), transform: "translate(-50%,-56%) scale(1.15)" },               // wah 2
+      { offset: k(600), transform: "translate(-50%,-50%) scale(.95)" },
+      { offset: k(680), transform: "translate(-50%,-56%) scale(1.2)" },                // wah 3
+      { offset: k(1100), transform: "translate(-50%,-50%) scale(1)" },
+      { offset: k(1500), transform: "translate(-50%,-50%) scale(1.25) rotate(-6deg)" }, // long note starts
+      { offset: k(2300), transform: "translate(-50%,-48%) scale(1.15) rotate(6deg)" },
+      { offset: k(3200), transform: "translate(-50%,-44%) scale(1.05) rotate(-4deg)", opacity: 1 },
+      { offset: 1, transform: "translate(-50%,-20%) scale(.85)", opacity: 0 },        // fades with the horn
+    ], { duration: total, easing: "ease-out", fill: "both" });
+    shake(document.body, 250);
+    at(300, () => shake(document.body, 200));
+    at(600, () => shake(document.body, 200));
+    at(1500, () => { shake(document.body, 600); tears(target, 2000); });
+  }
+  at(1500, () => onScore && onScore()); // score turns red on the long note
+  at(total, () => e.remove());
+}
+
+// right declare, timed to horn (0 to 1.2 s) and crowd (0.35 to 4 s)
+export function rightDeclareFx(onScore) {
+  onScore && onScore();
+  confetti(170);
+  [500, 1100, 1700, 2400].forEach((ms, i) => at(ms, () => confetti(60 - i * 10, 1.2)));
+}
+
+// game winner, timed to the fanfare: notes until 3.6 s, final chord 3.7 s, crowd to 7 s
+export function winnerFx(target) {
+  [200, 700, 1200, 1700, 2200, 2700, 3200].forEach((ms) => at(ms, () => confetti(18, 0.5)));
+  let c = null;
+  at(3600, () => {
+    c = crown(target);
+    confetti(200, 1.3);
+    pop(target);
+  });
+  at(4400, () => confetti(120, 1.4));
+  at(5200, () => confetti(80, 1.4));
+  at(7600, () => c && c.remove());
+}

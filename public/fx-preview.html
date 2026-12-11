@@ -65,7 +65,7 @@
 
   <script type="module">
     import * as sfx from "/sfx.js?v=6";
-    import * as fx from "/fx.js?v=2";
+    import * as fx from "/fx.js?v=3";
     const $ = (id) => document.getElementById(id);
     sfx.preload();
     const tile = (n) => document.querySelector(`.opp[data-n="${n}"]`);
@@ -81,24 +81,23 @@
 
     $("b-right").onclick = () => {
       cap("<b>Saurabh declared</b> with 4 points, lowest at the table");
-      sfx.rightDeclare(); fx.confetti(160);
-      const t = tile(0); t.classList.add("turn"); t.querySelector(".tile-pts").textContent = "0"; fx.pop(t.querySelector(".tile-pts"));
-      sfx.vibrate([80, 60, 80]);
-      setTimeout(() => { t.classList.remove("turn"); t.querySelector(".tile-pts").textContent = "4"; }, 3000);
+      const t = tile(0), pts = t.querySelector(".tile-pts");
+      sfx.rightDeclare(); sfx.vibrate([80, 60, 80]);
+      t.classList.add("turn");
+      fx.rightDeclareFx(() => { pts.textContent = "0"; fx.pop(pts); });
+      setTimeout(() => { t.classList.remove("turn"); pts.textContent = "4"; }, 4000);
     };
     $("b-wrong").onclick = () => {
       cap("<b>Divya declared</b> with 21 points... wrong declare, 80 points");
-      const t = tile(3);
-      sfx.wrongDeclare(); fx.shake(document.body); fx.emojiDrop(t, "😭", 2600); fx.tears(t);
-      t.querySelector(".tile-pts").textContent = "80"; t.querySelector(".tile-pts").style.color = "#ff8a80";
-      sfx.vibrate([200, 100, 200]);
-      setTimeout(() => { t.querySelector(".tile-pts").textContent = "21"; t.querySelector(".tile-pts").style.color = ""; }, 3000);
+      const t = tile(3), pts = t.querySelector(".tile-pts");
+      sfx.wrongDeclare(); sfx.vibrate([200, 100, 200]);
+      fx.wrongDeclareFx(t, () => { pts.textContent = "80"; pts.style.color = "#ff8a80"; fx.pop(pts); });
+      setTimeout(() => { pts.textContent = "21"; pts.style.color = ""; }, 4600);
     };
     $("b-win").onclick = () => {
       cap("<b>Bina wins the game!</b> Lowest total after 10 rounds");
       sfx.gameWinner();
-      fx.confetti(140); setTimeout(() => fx.confetti(120, 1.3), 600); setTimeout(() => fx.confetti(120, 1.3), 1300);
-      const c = fx.crown(tile(2)); setTimeout(() => c.remove(), 4000);
+      fx.winnerFx(tile(2));
     };
     $("b-last").onclick = () => {
       cap("<b>Divya</b> finished last. Better luck next time!");

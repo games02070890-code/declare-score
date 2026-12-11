@@ -78,9 +78,10 @@ export function tears(target, ms = 1800) {
   }
 }
 
-export function shake(el, ms = 500) {
+export function shake(el, ms = 500, px = 8) {
   if (reduce()) return;
-  el.animate([{ transform: "translateX(0)" }, { transform: "translateX(-8px)" }, { transform: "translateX(8px)" }, { transform: "translateX(-6px)" }, { transform: "translateX(6px)" }, { transform: "translateX(0)" }], { duration: ms });
+  const a = px, b = Math.round(px * 0.6);
+  el.animate([{ transform: "translateX(0)" }, { transform: `translateX(-${a}px)` }, { transform: `translateX(${a}px)` }, { transform: `translateX(-${b}px)` }, { transform: `translateX(${b}px)` }, { transform: "translateX(0)" }], { duration: ms });
 }
 export function pop(el) {
   if (reduce()) return;
@@ -134,10 +135,8 @@ export function wrongDeclareFx(target, onScore) {
       { offset: k(3200), transform: "translate(-50%,-44%) scale(1.05) rotate(-4deg)", opacity: 1 },
       { offset: 1, transform: "translate(-50%,-20%) scale(.85)", opacity: 0 },        // fades with the horn
     ], { duration: total, easing: "ease-out", fill: "both" });
-    shake(document.body, 250);
-    at(300, () => shake(document.body, 200));
-    at(600, () => shake(document.body, 200));
-    at(1500, () => { shake(document.body, 600); tears(target, 2000); });
+    // one small nudge on the long sad note, the emoji does the rest
+    at(1500, () => { shake(document.body, 350, 3); tears(target, 2000); });
   }
   at(1500, () => onScore && onScore()); // score turns red on the long note
   at(total, () => e.remove());

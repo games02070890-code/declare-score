@@ -180,3 +180,15 @@ table.sg { border-collapse: separate; border-spacing: 0; width: 100%; font-varia
   .opps { justify-content: center; } .opp { max-width: 130px; }
   .me { max-width: 760px; margin: 0 auto; width: 100%; }
 }
+
+/* ---------- sound ---------- */
+.pill.snd { min-width: 38px; font-size: 15px; }
+.snd-row { display: flex; gap: 6px; align-items: center; justify-content: center; flex-wrap: wrap; }
+.snd-row .pill.on { background: var(--y); color: #222; }
+.credits { font-size: 12px; opacity: .6; }
+.credits summary { cursor: pointer; list-style: none; text-decoration: underline; }
+.credits summary::-webkit-details-marker { display: none; }
+.credits p { margin: 6px 0 0; }
+.hand .card.new { animation: dealIn .45s cubic-bezier(.2,.8,.3,1) both; }
+@keyframes dealIn { from { transform: translateY(-120px) scale(.6) rotate(-10deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .hand .card.new { animation: none; } }

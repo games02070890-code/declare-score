@@ -13,7 +13,7 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" sizes="180x180" />
   <title>Declare Online</title>
-  <link rel="stylesheet" href="/online.css?v=2" />
+  <link rel="stylesheet" href="/online.css?v=3" />
 </head>
 <body>
   <div id="conn" class="conn hidden">Reconnecting…</div>
@@ -75,7 +75,7 @@
   <section id="s-table" class="screen hidden table-screen">
     <header class="top">
       <div><b id="t-name"></b><small id="t-sub"></small></div>
-      <div class="top-btns"><button class="pill" id="btn-scores">Scores</button><button class="pill" id="btn-menu">Menu</button></div>
+      <div class="top-btns"><button class="pill snd" id="btn-sound" aria-label="Sound">🔈</button><button class="pill" id="btn-scores">Scores</button><button class="pill" id="btn-menu">Menu</button></div>
     </header>
     <div class="legend"><span><i class="d on"></i>online</span><span><i class="d weak"></i>weak</span><span><i class="d off"></i>offline</span></div>
     <div class="opps" id="t-opps"></div>
@@ -102,7 +102,7 @@
   <section id="s-result" class="screen hidden table-screen">
     <header class="top">
       <div><b id="r-name"></b><small id="r-sub"></small></div>
-      <div class="top-btns"><button class="pill" id="btn-menu2">Menu</button></div>
+      <div class="top-btns"><button class="pill snd" id="btn-sound2" aria-label="Sound">🔈</button><button class="pill" id="btn-menu2">Menu</button></div>
     </header>
     <div class="res">
       <div class="banner" id="r-banner"></div>
@@ -131,8 +131,13 @@
     <h3>Game <span id="m-code"></span></h3>
     <div class="row2"><button class="btn light" id="m-wa">Share link</button><button class="btn outline" id="m-copy">Copy link</button></div>
     <div id="m-host" class="hidden"><p class="dim small">Players: hand over hosting or remove someone who left</p><div class="plist" id="m-players"></div></div>
+    <div class="snd-row"><span class="dim small">Sound</span>
+      <button class="pill" data-snd="all">🔊 All + music</button><button class="pill" data-snd="fx">🔈 Effects</button><button class="pill" data-snd="off">🔇 Mute</button></div>
     <button class="btn ghost btn-leave">Leave game</button>
     <button class="btn light" data-close>Close</button>
+    <details class="credits"><summary>Credits</summary>
+      <p>Air horn by Jurij, crowd cheer and applause by DRAGON-STUDIO, victory fanfare by Giovanni Rapiti, losing horn by u_l5xum8z250, party music by Aleksandar Curcic. All from Pixabay.</p>
+    </details>
   </div></div>
 
   <!-- add to home screen guide -->
@@ -145,6 +150,6 @@
     <button class="btn outline" data-close>Got it</button>
   </div></div>
 
-  <script type="module" src="/online.js?v=2"></script>
+  <script type="module" src="/online.js?v=3"></script>
 </body>
 </html>

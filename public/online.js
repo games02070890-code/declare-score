@@ -1,5 +1,7 @@
 import { classifyDiscard, handValue, rankLabel, SUIT_SYMBOL, cardText } from "/online-rules.js";
 import { FACE } from "/faces.js";
+import * as sfx from "/sfx.js?v=6";
+import * as fx from "/fx.js?v=4";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "declare.online";
@@ -17,6 +19,26 @@ let pendingName = null;
 let offset = 0; // server clock - local clock
 let selected = new Set();
 let vibrated = false;
+let lastTickSec = null;
+let newCardIds = new Set();
+
+// ---------- sound ----------
+const SOUND = "declare.sound";
+let soundMode = load(SOUND) || "fx"; // music is off by default
+function applySound() {
+  sfx.setMuted(soundMode === "off");
+  if (soundMode === "all") sfx.startMusic(0.3); else sfx.stopMusic();
+  const icon = soundMode === "all" ? "🔊" : soundMode === "fx" ? "🔈" : "🔇";
+  document.querySelectorAll(".pill.snd").forEach((b) => (b.textContent = icon));
+  document.querySelectorAll("[data-snd]").forEach((b) => b.classList.toggle("on", b.dataset.snd === soundMode));
+}
+function setSound(m) { soundMode = m; store(SOUND, m); applySound(); }
+document.querySelectorAll(".pill.snd").forEach((b) => (b.onclick = () => setSound(soundMode === "fx" ? "all" : soundMode === "all" ? "off" : "fx")));
+document.querySelectorAll("[data-snd]").forEach((b) => (b.onclick = () => setSound(b.dataset.snd)));
+sfx.preload();
+applySound();
+// music can only start after a tap on iPhone
+window.addEventListener("pointerdown", () => { if (soundMode === "all") sfx.startMusic(0.3); }, { once: true });
 
 // ---------- screens ----------
 const SCREENS = ["s-create", "s-invite", "s-lobby", "s-table", "s-result"];
@@ -114,9 +136,11 @@ function connect(code) {
       mode = "play";
       pendingName = null;
     } else if (m.type === "state") {
+      const prev = S;
       S = m.state;
       offset = S.serverNow - Date.now();
       render();
+      try { moments(prev, S); } catch (err) { console.warn(err); }
     } else if (m.type === "pong") {
       offset = m.serverNow - Date.now();
     } else if (m.type === "error") {
@@ -303,7 +327,8 @@ function renderTable() {
   const canSelect = myTurn && R.phase === "discard";
   $("t-hand").classList.toggle("locked", !canSelect);
   $("t-hand").classList.toggle("many", hand.length > 8);
-  $("t-hand").innerHTML = hand.map((c) => cardHtml(c, selected.has(c.id) ? "sel" : "")).join("");
+  $("t-hand").innerHTML = hand.map((c) => cardHtml(c, (selected.has(c.id) ? "sel " : "") + (newCardIds.has(c.id) ? "new" : ""))).join("");
+  newCardIds.clear();
   updateSelectionUI();
   const mine = me();
   $("t-total").textContent = `You · total so far ${mine ? mine.total : 0} pts`;
@@ -391,6 +416,7 @@ function tick() {
       $("t-secs").textContent = `${secs}s`;
       $("t-secs").classList.toggle("low", low);
       if (low && !vibrated && secs > 0) { vibrated = true; try { navigator.vibrate?.([120, 80, 120]); } catch {} }
+      if (low && secs > 0 && secs !== lastTickSec) { lastTickSec = secs; sfx.tick(); }
     }
     const tile = document.querySelector(`.opp[data-pid="${R.turnPid}"]`);
     if (tile) {
@@ -457,7 +483,7 @@ function renderResult() {
       if (id === r.declarer) tag = "declared";
       else if (r.result === "won" && r.raw[id] === r.raw[r.declarer]) tag = `tied at ${r.raw[id]}`;
       const cls = id === r.declarer ? (r.result === "won" ? "ok" : "bad") : "";
-      return `<div class="rrow"><div class="who">${esc(nameOf(id))}${id === S.me ? " (you)" : ""}<small>${tag}</small></div><div class="mini">${r.hands[id].map((c) => cardHtml(c)).join("")}</div><div class="pts ${cls}">${r.final[id]}</div></div>`;
+      return `<div class="rrow" data-pid="${id}"><div class="who">${esc(nameOf(id))}${id === S.me ? " (you)" : ""}<small>${tag}</small></div><div class="mini">${r.hands[id].map((c) => cardHtml(c)).join("")}</div><div class="pts ${cls}">${r.final[id]}</div></div>`;
     }).join("");
     void lowestOther;
   } else $("r-rows").innerHTML = "";
@@ -525,3 +551,80 @@ async function startInstall() {
   $("sh-install").classList.remove("hidden");
 }
 $("ig-copy").onclick = async () => { try { await navigator.clipboard.writeText(location.origin + "/"); toast("Link copied"); } catch {} };
+
+// ---------- sounds and animations for game moments ----------
+function moments(prev, cur) {
+  if (!prev || !cur.me || prev.code !== cur.code) return;
+  const R = cur.round, PR = prev.round;
+
+  // a new round is dealt
+  if (cur.status === "playing" && R && (!PR || PR.n !== R.n || prev.status !== "playing")) {
+    sfx.shuffle(8);
+    (R.hand || []).forEach((c) => newCardIds.add(c.id));
+    renderTable();
+    if (R.turnPid === cur.me) setTimeout(() => { sfx.chime(); sfx.vibrate(120); }, 700);
+    return;
+  }
+
+  // during play
+  if (cur.status === "playing" && R && PR && PR.n === R.n) {
+    // someone discarded
+    if (PR.phase === "discard" && R.phase === "pick" && PR.turnPid === R.turnPid) {
+      sfx.flick();
+      if (R.turnPid !== cur.me) {
+        const from = document.querySelector(`.opp[data-pid="${R.turnPid}"]`);
+        if (from) R.pending.forEach((c, i) => setTimeout(() => fx.fly(from, $("t-open"), cardHtml(c), 380), i * 60));
+      }
+      if (R.matched) { setTimeout(() => { sfx.ding(); fx.pop($("t-open")); fx.confetti(25, 0.3); }, 250); }
+    }
+    // a turn ended (picked, skipped or timed out)
+    if (R.turnsTaken > PR.turnsTaken) {
+      const who = PR.turnPid;
+      sfx.flick(0.05);
+      if (who === cur.me) {
+        const before = new Set((PR.hand || []).map((c) => c.id));
+        (R.hand || []).forEach((c) => { if (!before.has(c.id)) newCardIds.add(c.id); });
+        renderTable();
+      } else if (PR.phase !== "pick" || !PR.matched) {
+        const to = document.querySelector(`.opp[data-pid="${who}"]`);
+        if (to) fx.fly($("t-deck"), to, '<div class="card back" style="width:40px;height:56px"></div>', 380);
+      }
+      if (R.turnPid === cur.me) { sfx.chime(); sfx.vibrate(120); lastTickSec = null; }
+    }
+    return;
+  }
+
+  // someone declared: the round result appears
+  const newResult = cur.results.length > prev.results.length && cur.lastResult;
+  if (newResult) {
+    const r = cur.lastResult;
+    const row = document.querySelector(`#r-rows .rrow[data-pid="${r.declarer}"]`) || $("r-banner");
+    const pts = row.querySelector(".pts");
+    if (r.result === "won") {
+      sfx.rightDeclare(); sfx.vibrate([80, 60, 80]);
+      fx.rightDeclareFx(() => pts && fx.pop(pts));
+    } else {
+      sfx.wrongDeclare(); sfx.vibrate([200, 100, 200]);
+      if (pts) pts.style.visibility = "hidden";
+      fx.wrongDeclareFx(row, () => { if (pts) { pts.style.visibility = ""; fx.pop(pts); } });
+    }
+    // last round: the winner after the declare moment
+    if (cur.status === "finished") {
+      setTimeout(() => {
+        sfx.gameWinner();
+        fx.winnerFx($("r-banner"));
+        const act = cur.players.filter((p) => !p.left);
+        const worst = Math.max(...act.map((p) => p.total));
+        const losers = act.filter((p) => p.total === worst);
+        if (act.length > 2 && losers.length === 1) {
+          setTimeout(() => {
+            const th = [...document.querySelectorAll("#r-grid thead th")].find((t) => t.textContent === losers[0].name);
+            sfx.sadTrombone();
+            if (th) fx.emojiDrop(th, "🤡", 2600);
+          }, 7800);
+        }
+      }, 4600);
+    }
+  }
+}
+

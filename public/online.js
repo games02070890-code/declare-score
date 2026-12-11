@@ -35,8 +35,10 @@ function applySound() {
 function setSound(m) { soundMode = m; store(SOUND, m); applySound(); }
 document.querySelectorAll(".pill.snd").forEach((b) => (b.onclick = () => setSound(soundMode === "fx" ? "all" : soundMode === "all" ? "off" : "fx")));
 document.querySelectorAll("[data-snd]").forEach((b) => (b.onclick = () => setSound(b.dataset.snd)));
-sfx.preload();
-applySound();
+// load sounds and music after the screen is up, so opening the app stays quick
+const idle = (fn, ms) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: ms }) : setTimeout(fn, ms));
+sfx.setMuted(soundMode === "off");
+idle(() => { sfx.preload(); applySound(); }, 1200);
 // phones may block sound until the first tap on this page: start it then
 const kick = () => { sfx.unlock(); if (soundMode === "all") sfx.startMusic(0.3); };
 ["pointerdown", "touchend", "keydown"].forEach((e) => window.addEventListener(e, kick, { passive: true }));

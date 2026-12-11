@@ -1,5 +1,7 @@
 // Declare animations: confetti, emoji drops, shakes, crowns.
 const reduce = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+// cap the drawing resolution so confetti stays smooth on modest phones
+const dpr = () => Math.min(devicePixelRatio || 1, 1.5);
 
 let canvas = null;
 let parts = [];
@@ -9,7 +11,7 @@ function ensureCanvas() {
   canvas = document.createElement("canvas");
   canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:50";
   document.body.appendChild(canvas);
-  const fit = () => { canvas.width = innerWidth * devicePixelRatio; canvas.height = innerHeight * devicePixelRatio; };
+  const fit = () => { canvas.width = innerWidth * dpr(); canvas.height = innerHeight * dpr(); };
   fit(); addEventListener("resize", fit);
   return canvas;
 }
@@ -17,7 +19,7 @@ const COLORS = ["#ffd54a", "#ff5a4e", "#2ecc71", "#4fc3f7", "#ffffff", "#ff8fd1"
 export function confetti(amount = 140, spread = 1) {
   if (reduce()) return;
   const c = ensureCanvas();
-  const W = c.width, d = devicePixelRatio;
+  const W = c.width, d = dpr();
   for (let i = 0; i < amount; i++) {
     parts.push({
       x: W * (0.5 + (Math.random() - 0.5) * 0.9 * spread), y: -20 * d - Math.random() * 200 * d,
@@ -34,7 +36,7 @@ function step() {
   g.clearRect(0, 0, c.width, c.height);
   parts = parts.filter((p) => p.y < c.height + 40 && p.life < 420);
   for (const p of parts) {
-    p.life++; p.vy += 0.06 * devicePixelRatio; p.vx *= 0.99; p.x += p.vx + Math.sin(p.life / 12) * 0.8; p.y += p.vy; p.r += p.vr;
+    p.life++; p.vy += 0.06 * dpr(); p.vx *= 0.99; p.x += p.vx + Math.sin(p.life / 12) * 0.8; p.y += p.vy; p.r += p.vr;
     g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.col;
     g.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.life / 9)));
     g.restore();

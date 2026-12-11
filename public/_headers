@@ -1,2 +1,10 @@
 /*
   Cache-Control: no-cache
+/sounds/*
+  Cache-Control: public, max-age=2592000
+/icon-*
+  Cache-Control: public, max-age=2592000
+/apple-touch-icon.png
+  Cache-Control: public, max-age=2592000
+/vendor/*
+  Cache-Control: public, max-age=2592000

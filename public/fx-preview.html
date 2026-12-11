@@ -20,6 +20,10 @@
     .mid { display: flex; justify-content: center; gap: 22px; align-items: center; padding: 6px 0; }
     .muterow { display: flex; justify-content: center; gap: 8px; }
     .muterow .pill.on { background: #ffd54a; color: #222; }
+    .credits { text-align: center; font-size: 12px; opacity: .6; margin-top: 14px; }
+    .credits summary { cursor: pointer; list-style: none; text-decoration: underline; }
+    .credits summary::-webkit-details-marker { display: none; }
+    .credits p { margin: 6px 0 0; }
   </style>
 </head>
 <body>
@@ -60,7 +64,10 @@
       <button class="btn outline" id="b-tick">Last 10 seconds</button>
       <button class="btn outline" id="b-music">Background music</button>
     </div>
-    <p class="note" style="margin-top:14px;opacity:.6">Sound effects by Jurij, DRAGON-STUDIO and Giovanni Rapiti and u_l5xum8z250, music by Aleksandar Curcic, from Pixabay.</p>
+    <details class="credits">
+      <summary>Credits</summary>
+      <p>Air horn by Jurij, crowd cheer and applause by DRAGON-STUDIO, victory fanfare by Giovanni Rapiti, losing horn by u_l5xum8z250, party music by Aleksandar Curcic. All from Pixabay.</p>
+    </details>
   </div>
 
   <script type="module">

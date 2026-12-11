@@ -47,7 +47,7 @@
     <div class="sec">Big moments</div>
     <div class="grid2">
       <button class="btn yellow" id="b-right">Right declare<br><small>stadium horn + crowd</small></button>
-      <button class="btn light" id="b-wrong">Wrong declare<br><small>baby cry + 😭</small></button>
+      <button class="btn light" id="b-wrong">Wrong declare<br><small>losing horn + 😭</small></button>
       <button class="btn yellow" id="b-win">Game winner<br><small>victory fanfare + crowd</small></button>
       <button class="btn light" id="b-last">Last place<br><small>wah wah + 🤡</small></button>
     </div>
@@ -60,11 +60,11 @@
       <button class="btn outline" id="b-tick">Last 10 seconds</button>
       <button class="btn outline" id="b-music">Background music</button>
     </div>
-    <p class="note" style="margin-top:14px;opacity:.6">Sound effects by Jurij, DRAGON-STUDIO and Giovanni Rapiti, music by Aleksandar Curcic, from Pixabay.</p>
+    <p class="note" style="margin-top:14px;opacity:.6">Sound effects by Jurij, DRAGON-STUDIO and Giovanni Rapiti and u_l5xum8z250, music by Aleksandar Curcic, from Pixabay.</p>
   </div>
 
   <script type="module">
-    import * as sfx from "/sfx.js?v=5";
+    import * as sfx from "/sfx.js?v=6";
     import * as fx from "/fx.js?v=2";
     const $ = (id) => document.getElementById(id);
     sfx.preload();
@@ -89,7 +89,7 @@
     $("b-wrong").onclick = () => {
       cap("<b>Divya declared</b> with 21 points... wrong declare, 80 points");
       const t = tile(3);
-      sfx.babyCry(); fx.shake(document.body); fx.emojiDrop(t, "😭", 2600); fx.tears(t);
+      sfx.wrongDeclare(); fx.shake(document.body); fx.emojiDrop(t, "😭", 2600); fx.tears(t);
       t.querySelector(".tile-pts").textContent = "80"; t.querySelector(".tile-pts").style.color = "#ff8a80";
       sfx.vibrate([200, 100, 200]);
       setTimeout(() => { t.querySelector(".tile-pts").textContent = "21"; t.querySelector(".tile-pts").style.color = ""; }, 3000);

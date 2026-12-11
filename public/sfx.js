@@ -178,7 +178,7 @@ export function applause(seconds = 3, density = 26) {
   crowd.start(t0); crowd.stop(t0 + seconds + 0.1);
 }
 // ---------- recorded sounds (Pixabay, mixed for Declare) ----------
-const FILES = { right: "/sounds/right-declare.mp3", winner: "/sounds/game-winner.mp3?v=2" };
+const FILES = { right: "/sounds/right-declare.mp3", winner: "/sounds/game-winner.mp3?v=2", wrong: "/sounds/wrong-declare.mp3" };
 const buffers = {};
 let preloading = null;
 export function preload() {
@@ -207,7 +207,13 @@ function rightDeclareSynth() {
   airHorn([0.9]);
   setTimeout(() => applause(3.2, 28), 250);
 }
-// game winner: three horn blasts and a big crowd roar
+// wrong declare: losing horn (falls back to the generated baby cry)
+export function wrongDeclare() {
+  if (playBuffer("wrong")) return;
+  if (preloading && !buffers.wrong) { preloading.then(() => playBuffer("wrong") || babyCry()); return; }
+  babyCry();
+}
+// game winner: victory fanfare with the crowd
 export function gameWinner() {
   if (playBuffer("winner")) return;
   if (preloading && !buffers.winner) { preloading.then(() => playBuffer("winner") || gameWinnerSynth()); return; }

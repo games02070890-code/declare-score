@@ -119,6 +119,12 @@
   // ---------- rejoin ----------
   if (session) $("btn-rejoin").classList.remove("hidden");
   try { if (JSON.parse(localStorage.getItem("declare.online"))) $("btn-rejoin-online").classList.remove("hidden"); } catch {}
+  document.querySelector(".mode-card.online")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    const href = e.currentTarget.getAttribute("href");
+    import("/sfx.js?v=7").then((sfx) => { sfx.unlock(); sfx.shuffle(6); }).catch(() => {});
+    setTimeout(() => { location.href = href; }, 380);
+  });
   $("btn-rejoin-online").addEventListener("click", () => { location.href = "/online"; });
   $("btn-rejoin").addEventListener("click", () => connect());
 

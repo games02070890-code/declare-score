@@ -292,8 +292,9 @@ export function startMusic(volume = 0.35) {
     gain = c.createGain(); gain.gain.value = volume;
     srcNode.connect(gain).connect(master);
   } catch { el.volume = volume; }
-  el.play().catch(() => {});
   music = { el, gain };
+  // if the browser blocks it (no tap yet), allow a retry on the next tap
+  el.play().catch(() => { if (music && music.el === el) music = null; });
 }
 export function stopMusic() {
   if (!music) return;

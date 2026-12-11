@@ -1,6 +1,6 @@
 import { classifyDiscard, handValue, rankLabel, SUIT_SYMBOL, cardText } from "/online-rules.js";
 import { FACE } from "/faces.js";
-import * as sfx from "/sfx.js?v=6";
+import * as sfx from "/sfx.js?v=7";
 import * as fx from "/fx.js?v=4";
 
 const $ = (id) => document.getElementById(id);
@@ -24,7 +24,7 @@ let newCardIds = new Set();
 
 // ---------- sound ----------
 const SOUND = "declare.sound";
-let soundMode = load(SOUND) || "fx"; // music is off by default
+let soundMode = load(SOUND) || "all"; // music plays from the start unless the player turned it off
 function applySound() {
   sfx.setMuted(soundMode === "off");
   if (soundMode === "all") sfx.startMusic(0.3); else sfx.stopMusic();
@@ -37,8 +37,9 @@ document.querySelectorAll(".pill.snd").forEach((b) => (b.onclick = () => setSoun
 document.querySelectorAll("[data-snd]").forEach((b) => (b.onclick = () => setSound(b.dataset.snd)));
 sfx.preload();
 applySound();
-// music can only start after a tap on iPhone
-window.addEventListener("pointerdown", () => { if (soundMode === "all") sfx.startMusic(0.3); }, { once: true });
+// phones may block sound until the first tap on this page: start it then
+const kick = () => { sfx.unlock(); if (soundMode === "all") sfx.startMusic(0.3); };
+["pointerdown", "touchend", "keydown"].forEach((e) => window.addEventListener(e, kick, { passive: true }));
 
 // ---------- screens ----------
 const SCREENS = ["s-create", "s-invite", "s-lobby", "s-table", "s-result"];

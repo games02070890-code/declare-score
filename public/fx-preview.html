@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="robots" content="noindex" />
+  <title>Declare, sounds and animations preview</title>
+  <link rel="stylesheet" href="/online.css?v=2" />
+  <style>
+    .pv { max-width: 480px; margin: 0 auto; padding: 16px 14px 40px; display: flex; flex-direction: column; gap: 12px; }
+    .pv h2 { font-size: 22px; }
+    .note { font-size: 13px; opacity: .85; text-align: center; margin: 0; }
+    .tbl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .tbl .opp { max-width: none; }
+    .tile-pts { font-size: 20px; font-weight: 800; margin-top: 2px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .grid2 .btn { min-height: 54px; font-size: 15px; }
+    .sec { font-size: 13px; font-weight: 700; opacity: .8; margin: 6px 0 -4px; text-transform: uppercase; letter-spacing: .5px; }
+    .mid { display: flex; justify-content: center; gap: 22px; align-items: center; padding: 6px 0; }
+    .muterow { display: flex; justify-content: center; gap: 8px; }
+    .muterow .pill.on { background: #ffd54a; color: #222; }
+  </style>
+</head>
+<body>
+  <div class="pv">
+    <h2>Sounds and animations preview</h2>
+    <p class="note">Turn your phone's sound on, and make sure silent mode is off. Tap a button to see and hear each moment.</p>
+    <div class="muterow">
+      <button class="pill on" data-mode="all">🔊 All sounds</button>
+      <button class="pill" data-mode="fx">🔈 Effects only</button>
+      <button class="pill" data-mode="off">🔇 Mute</button>
+    </div>
+
+    <div class="tbl" id="tbl">
+      <div class="opp" data-n="0"><div class="ring"><div class="av">S</div></div><div class="nm">Saurabh</div><div class="tile-pts">4</div></div>
+      <div class="opp" data-n="1"><div class="ring"><div class="av">A</div></div><div class="nm">Amit</div><div class="tile-pts">12</div></div>
+      <div class="opp" data-n="2"><div class="ring"><div class="av">B</div></div><div class="nm">Bina</div><div class="tile-pts">9</div></div>
+      <div class="opp" data-n="3"><div class="ring"><div class="av">D</div></div><div class="nm">Divya</div><div class="tile-pts">21</div></div>
+    </div>
+    <div class="mid">
+      <div class="card back" id="deck"></div>
+      <div class="open" id="pile"></div>
+    </div>
+    <div class="msg center" id="caption">Tap a moment below</div>
+
+    <div class="sec">Big moments</div>
+    <div class="grid2">
+      <button class="btn yellow" id="b-right">Right declare<br><small>air horn + confetti</small></button>
+      <button class="btn light" id="b-wrong">Wrong declare<br><small>baby cry + 😭</small></button>
+      <button class="btn yellow" id="b-win">Game winner<br><small>3 horns + crown</small></button>
+      <button class="btn light" id="b-last">Last place<br><small>wah wah + 🤡</small></button>
+    </div>
+    <div class="sec">Small moments</div>
+    <div class="grid2">
+      <button class="btn outline" id="b-deal">Deal cards</button>
+      <button class="btn outline" id="b-discard">Discard</button>
+      <button class="btn outline" id="b-match">Match the open card</button>
+      <button class="btn outline" id="b-turn">Your turn</button>
+      <button class="btn outline" id="b-tick">Last 10 seconds</button>
+      <button class="btn outline" id="b-music">Background music</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as sfx from "/sfx.js";
+    import * as fx from "/fx.js";
+    const $ = (id) => document.getElementById(id);
+    const tile = (n) => document.querySelector(`.opp[data-n="${n}"]`);
+    const cap = (t) => ($("caption").innerHTML = t);
+    let mode = "all";
+    document.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => {
+      mode = b.dataset.mode;
+      document.querySelectorAll("[data-mode]").forEach((x) => x.classList.toggle("on", x === b));
+      sfx.setMuted(mode === "off");
+      if (mode !== "all") { sfx.stopMusic(); $("b-music").textContent = "Background music"; }
+    });
+    const card = (r, s, red) => `<div class="card ${red ? "red" : ""}"><div class="c">${r}<em>${s}</em></div>${s}</div>`;
+
+    $("b-right").onclick = () => {
+      cap("<b>Saurabh declared</b> with 4 points, lowest at the table");
+      sfx.airHorn([0.6]); fx.confetti(160);
+      const t = tile(0); t.classList.add("turn"); t.querySelector(".tile-pts").textContent = "0"; fx.pop(t.querySelector(".tile-pts"));
+      sfx.vibrate([80, 60, 80]);
+      setTimeout(() => { t.classList.remove("turn"); t.querySelector(".tile-pts").textContent = "4"; }, 3000);
+    };
+    $("b-wrong").onclick = () => {
+      cap("<b>Divya declared</b> with 21 points... wrong declare, 80 points");
+      const t = tile(3);
+      sfx.babyCry(); fx.shake(document.body); fx.emojiDrop(t, "😭", 2600); fx.tears(t);
+      t.querySelector(".tile-pts").textContent = "80"; t.querySelector(".tile-pts").style.color = "#ff8a80";
+      sfx.vibrate([200, 100, 200]);
+      setTimeout(() => { t.querySelector(".tile-pts").textContent = "21"; t.querySelector(".tile-pts").style.color = ""; }, 3000);
+    };
+    $("b-win").onclick = () => {
+      cap("<b>Bina wins the game!</b> Lowest total after 10 rounds");
+      sfx.airHorn([0.25, 0.25, 0.9]);
+      fx.confetti(140); setTimeout(() => fx.confetti(120, 1.3), 600); setTimeout(() => fx.confetti(120, 1.3), 1300);
+      const c = fx.crown(tile(2)); setTimeout(() => c.remove(), 4000);
+    };
+    $("b-last").onclick = () => {
+      cap("<b>Divya</b> finished last. Better luck next time!");
+      sfx.sadTrombone(); fx.emojiDrop(tile(3), "🤡", 2600);
+    };
+    $("b-deal").onclick = () => {
+      cap("Dealing 7 cards each");
+      sfx.shuffle(8);
+      for (let i = 0; i < 8; i++) setTimeout(() => fx.fly($("deck"), tile(i % 4), '<div class="card back" style="width:40px;height:56px"></div>', 380), i * 70);
+    };
+    $("b-discard").onclick = () => {
+      cap("Amit discards 5♥");
+      sfx.flick();
+      fx.fly(tile(1), $("pile"), card("5", "♥", true), 420);
+      setTimeout(() => ($("pile").innerHTML = card("5", "♥", true)), 420);
+    };
+    $("b-match").onclick = () => {
+      $("pile").innerHTML = card("5", "♥", true);
+      cap("Bina throws 5♠ on the open 5♥: <b>match, no pick!</b>");
+      sfx.flick(); fx.fly(tile(2), $("pile"), card("5", "♠"), 420);
+      setTimeout(() => { $("pile").innerHTML = card("5", "♥", true) + card("5", "♠"); sfx.ding(); fx.pop($("pile")); fx.confetti(30, 0.3); }, 430);
+    };
+    $("b-turn").onclick = () => {
+      cap("<b>Your turn!</b>");
+      sfx.chime(); sfx.vibrate(120);
+      const t = tile(0); t.classList.add("turn"); fx.pop(t); setTimeout(() => t.classList.remove("turn"), 2000);
+    };
+    $("b-tick").onclick = () => {
+      let s = 10; cap(`<b>${s}s left</b>`);
+      const iv = setInterval(() => { sfx.tick(); s--; cap(`<b>${s}s left</b>`); if (s <= 7) { clearInterval(iv); cap("Ticking plays during the last 10 seconds of your turn"); } }, 1000);
+      sfx.tick();
+    };
+    $("b-music").onclick = () => {
+      if (mode !== "all") return cap("Switch to 🔊 All sounds to hear the music");
+      if ($("b-music").dataset.on) { sfx.stopMusic(); delete $("b-music").dataset.on; $("b-music").textContent = "Background music"; cap("Music off"); }
+      else { sfx.startMusic(); $("b-music").dataset.on = "1"; $("b-music").textContent = "Stop music"; cap("Soft lounge music, off by default in games"); }
+    };
+  </script>
+</body>
+</html>

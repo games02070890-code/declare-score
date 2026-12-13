@@ -64,10 +64,12 @@ const RED = { H: 1, D: 1 };
 function cardHtml(c, extra = "") {
   const face = FACE[rankLabel(c.r)];
   const col = RED[c.s] ? "#c62828" : "#111";
+  const corner = `<div class="c">${rankLabel(c.r)}<em>${SUIT_SYMBOL[c.s]}</em></div>`;
+  // face cards: same rank + suit corner as number cards, figure in the middle (its own letter removed)
   const inner = face
-    ? face.replace("<svg", `<svg style="color:${col}"`)
-    : `<div class="c">${rankLabel(c.r)}<em>${SUIT_SYMBOL[c.s]}</em></div>${SUIT_SYMBOL[c.s]}`;
-  return `<div class="card ${RED[c.s] ? "red" : ""} ${extra}" data-id="${c.id}">${inner}</div>`;
+    ? corner + face.replace(/<text[\s\S]*?<\/text>/, "").replace("<svg", `<svg style="color:${col}"`)
+    : corner + SUIT_SYMBOL[c.s];
+  return `<div class="card ${RED[c.s] ? "red" : ""} ${face ? "face" : ""} ${extra}" data-id="${c.id}">${inner}</div>`;
 }
 
 // ---------- start up ----------

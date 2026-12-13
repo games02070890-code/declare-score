@@ -106,6 +106,7 @@ input, select {
 .card .c { position: absolute; top: 4px; left: 5px; font-size: 15px; line-height: 1; text-align: center; }
 .card .c em { display: block; font-style: normal; font-size: 13px; }
 .card svg { height: 58px; width: auto; margin-top: 6px; }
+.card.face svg { height: 54px; margin: 18px 0 0 14px; }
 .card.back { background: repeating-linear-gradient(45deg, #b3261e 0 6px, #d84339 6px 12px); border: 3px solid #fff; }
 
 .me { background: rgba(0,0,0,.28); padding: 8px 8px calc(12px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
@@ -137,6 +138,7 @@ input, select {
 .mini .card:first-child { margin-left: 0; }
 .mini .card .c { font-size: 10px; top: 2px; left: 3px; } .mini .card .c em { font-size: 9px; }
 .mini .card svg { height: 30px; margin-top: 6px; }
+.mini .card.face svg { height: 24px; margin: 12px 0 0 8px; }
 .rrow .pts { font-weight: 800; font-size: 20px; min-width: 44px; text-align: right; }
 .rrow .pts.ok { color: #9ff0c4; } .rrow .pts.bad { color: #ff8a80; }
 

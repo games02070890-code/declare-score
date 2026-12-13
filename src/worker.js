@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { lowestWinners } from "../public/online-rules.js";
 export { Table } from "./online.js";
 
 const PACK_LIMITS = { 1: 6, 2: 8 }; // 7 cards each, plus a draw pile
@@ -273,7 +274,10 @@ export class Room extends DurableObject {
         const index = Number.isInteger(msg.index) ? msg.index : state.rounds.length;
         if (index < 0 || index > state.rounds.length || index >= state.totalRounds)
           return fail("Invalid round.");
-        const round = buildRound(state, msg.points, msg.declarer);
+        const counts = {};
+        for (const [id, pend] of Object.entries(state.pending || {}))
+          if (pend.round === index && Array.isArray(pend.cards) && pend.cards.length) counts[id] = pend.cards.length;
+        const round = buildRound(state, msg.points, msg.declarer, counts);
         if (round.error) return fail(round.error);
         const isNew = index === state.rounds.length;
         state.rounds[index] = round;
@@ -287,7 +291,7 @@ export class Room extends DurableObject {
         if (!isHost) return fail("Only the host can enter scores.");
         const index = msg.index;
         if (!Number.isInteger(index) || index < 0 || index >= state.rounds.length) return fail("Invalid round.");
-        const round = buildRound(state, msg.points, msg.declarer);
+        const round = buildRound(state, msg.points, msg.declarer, state.rounds[index].cards || {});
         if (round.error) return fail(round.error);
         state.rounds[index] = round;
         break;
@@ -374,7 +378,7 @@ function clampPenalty(n) {
 
 // points: { playerId: number } card points each player held this round
 // declarer: playerId of the person who declared (optional)
-function buildRound(state, points, declarer) {
+function buildRound(state, points, declarer, counts = {}) {
   const raw = {};
   for (const p of active(state)) {
     const v = Number(points?.[p.id]);
@@ -383,6 +387,7 @@ function buildRound(state, points, declarer) {
   }
   const final = { ...raw };
   let result = null;
+  let lowest = [];
   if (declarer && raw[declarer] !== undefined) {
     const others = active(state).filter((p) => p.id !== declarer).map((p) => raw[p.id]);
     const lowestOther = Math.min(...others);
@@ -392,9 +397,12 @@ function buildRound(state, points, declarer) {
     } else {
       final[declarer] = state.penalty;
       result = "wrong";
+      // the lowest of the others scores 0 (fewer cards breaks a tie when known)
+      lowest = lowestWinners(raw, declarer, counts);
+      for (const id of lowest) final[id] = 0;
     }
   }
-  return { raw, final, declarer: declarer || null, result, at: Date.now() };
+  return { raw, final, declarer: declarer || null, result, lowest, cards: counts, at: Date.now() };
 }
 
 function publicState(state) {

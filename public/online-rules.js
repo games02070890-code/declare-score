@@ -48,3 +48,17 @@ export function classifyDiscard(cards) {
 const SUIT_ORDER = { S: 0, H: 1, C: 2, D: 3 };
 export const sortHand = (cards) =>
   [...cards].sort((a, b) => a.r - b.r || SUIT_ORDER[a.s] - SUIT_ORDER[b.s] || a.id - b.id);
+
+// Wrong declare: the lowest of the other players scores 0.
+// A tie on points goes to whoever holds fewer cards; still tied (or counts unknown) = all of them score 0.
+export function lowestWinners(raw, declarer, counts = {}) {
+  const others = Object.keys(raw).filter((id) => id !== declarer);
+  if (!others.length) return [];
+  const low = Math.min(...others.map((id) => raw[id]));
+  let tied = others.filter((id) => raw[id] === low);
+  if (tied.length > 1 && tied.every((id) => Number.isFinite(counts[id]))) {
+    const fewest = Math.min(...tied.map((id) => counts[id]));
+    tied = tied.filter((id) => counts[id] === fewest);
+  }
+  return tied;
+}

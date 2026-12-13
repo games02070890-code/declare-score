@@ -474,7 +474,7 @@ function renderResult() {
   } else if (r) {
     const lowest = Math.min(...Object.values(r.raw));
     $("r-banner").className = "banner" + (r.result === "won" ? "" : " bad");
-    $("r-banner").innerHTML = `<div>${esc(nameOf(r.declarer))} declared</div><b>${r.result === "won" ? "Right declare, scores 0" : `Wrong declare, ${r.final[r.declarer]} points`}</b><div style="font-size:13px">Lowest hand: ${lowest} points</div>`;
+    $("r-banner").innerHTML = `<div>${esc(nameOf(r.declarer))} declared</div><b>${r.result === "won" ? "Right declare, scores 0" : `Wrong declare, ${r.final[r.declarer]} points`}</b><div style="font-size:13px">${r.result !== "won" && r.lowest?.length ? `${r.lowest.map((id) => esc(nameOf(id))).join(" & ")} had the lowest hand (${lowest}), scores 0` : `Lowest hand: ${lowest} points`}</div>`;
   }
   if (r && r.hands) {
     const ids = Object.keys(r.hands).sort((a, b) => (a === r.declarer ? -1 : b === r.declarer ? 1 : r.raw[a] - r.raw[b]));
@@ -483,6 +483,7 @@ function renderResult() {
       let tag = "";
       if (id === r.declarer) tag = "declared";
       else if (r.result === "won" && r.raw[id] === r.raw[r.declarer]) tag = `tied at ${r.raw[id]}`;
+      else if (r.lowest?.includes(id)) tag = `lowest, had ${r.raw[id]}`;
       const cls = id === r.declarer ? (r.result === "won" ? "ok" : "bad") : "";
       return `<div class="rrow" data-pid="${id}"><div class="who">${esc(nameOf(id))}${id === S.me ? " (you)" : ""}<small>${tag}</small></div><div class="mini">${r.hands[id].map((c) => cardHtml(c)).join("")}</div><div class="pts ${cls}">${r.final[id]}</div></div>`;
     }).join("");

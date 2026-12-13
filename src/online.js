@@ -1,7 +1,7 @@
 // Online Declare: one Durable Object per table. The server is the dealer:
 // it shuffles, deals, checks every move and only ever sends each phone its own hand.
 import { DurableObject } from "cloudflare:workers";
-import { classifyDiscard, handValue, cardText, sortHand } from "../public/online-rules.js";
+import { classifyDiscard, handValue, cardText, sortHand, lowestWinners } from "../public/online-rules.js";
 
 const MAX_PLAYERS = 8;
 const HAND_SIZE = 7;
@@ -326,7 +326,14 @@ export class Table extends DurableObject {
     const final = { ...raw, [pid]: won ? 0 : s.settings.penalty };
     const hands = {};
     for (const id of Object.keys(raw)) hands[id] = sortHand(R.hands[id]);
-    s.results.push({ n: R.n, declarer: pid, result: won ? "won" : "wrong", raw, final, hands });
+    let lowest = [];
+    if (!won) {
+      const counts = {};
+      for (const id of Object.keys(raw)) counts[id] = R.hands[id].length;
+      lowest = lowestWinners(raw, pid, counts);
+      for (const id of lowest) final[id] = 0;
+    }
+    s.results.push({ n: R.n, declarer: pid, result: won ? "won" : "wrong", raw, final, hands, lowest });
     s.round = null;
     if (s.results.length >= s.settings.rounds) {
       s.status = "finished";

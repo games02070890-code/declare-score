@@ -416,7 +416,7 @@
       }).join("")}</tr>`;
     });
     html += `</tbody><tfoot><tr><td>Σ</td>${ps.map((p) => `<td class="${p.rounds !== undefined ? "gone" : ""}">${totalOf(p)}</td>`).join("")}</tr></tfoot></table>`;
-    html += `<p class="small muted">Green: declared and lowest (0). Red: wrong declare (${state.penalty} penalty).</p>`;
+    html += `<p class="small muted">Green: declared and lowest (0). Red: wrong declare (${state.penalty} penalty), and the lowest other player scores 0.</p>`;
     $("table-wrap").innerHTML = html;
   }
 
@@ -631,7 +631,7 @@
     let lastTxt = "No rounds played yet.";
     if (last) {
       lastTxt = `<b>Round ${done}</b><br>` + (last.declarer
-        ? `${esc(nameOf(last.declarer))} declared, ${last.result === "won" ? "lowest, scores 0" : `not lowest, ${state.penalty} penalty`}`
+        ? `${esc(nameOf(last.declarer))} declared, ${last.result === "won" ? "lowest, scores 0" : `not lowest, ${state.penalty} penalty${last.lowest?.length ? `. ${last.lowest.map((id) => esc(nameOf(id))).join(" & ")} lowest, scores 0` : ""}`}`
         : "Nobody declared");
     }
     side.className = "disp-side small-side";

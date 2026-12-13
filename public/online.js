@@ -309,9 +309,7 @@ function renderTable() {
   let msg;
   if (myTurn && R.phase === "discard") {
     msg = `<b>Your turn.</b> Step 1: tap cards to discard. Step 2: take a card from the deck or ${R.openFrom ? esc(nameOf(R.openFrom)) + "'s discard" : "the open card"}.
-      <span class="sub">${declOpen ? "You can declare now instead of discarding. " : ""}Throw the same rank as the open card and you don't have to pick. If time runs out, your highest card is discarded and you draw from the deck.</span>`;
-  } else if (myTurn && R.matched) {
-    msg = `<b>You matched the open card!</b> No need to pick. Tap <b>Done</b>, or pick a card if you want one.<span class="sub">You discarded ${R.pending.map(cardText).join(" ")}</span>`;
+      <span class="sub">${declOpen ? "You can declare now instead of discarding. " : ""}Throw the same rank as the open card and your turn ends with no pick. If time runs out, your highest card is discarded and you draw from the deck.</span>`;
   } else if (myTurn) {
     msg = `<b>Now pick one card:</b> tap the deck or one of the open cards.<span class="sub">You discarded ${R.pending.map(cardText).join(" ")}</span>`;
   } else {
@@ -352,13 +350,12 @@ function updateSelectionUI() {
   const btn = $("btn-discard");
   if (!myTurn) {
     const picking = R && R.turnPid === S.me && R.phase === "pick";
-    hint.textContent = picking ? (R.matched ? "Matched, no pick needed" : "Tap the deck or an open card") : "";
+    hint.textContent = picking ? "Tap the deck or an open card" : "";
     hint.classList.remove("bad");
-    if (picking && R.matched) { btn.textContent = "Done, no pick"; btn.disabled = false; btn.dataset.skip = "1"; }
-    else { btn.textContent = "Discard"; btn.disabled = true; delete btn.dataset.skip; }
+    btn.textContent = "Discard";
+    btn.disabled = true;
     return;
   }
-  delete btn.dataset.skip;
   if (!cards.length) {
     hint.textContent = "Tap one or more cards to discard";
     hint.classList.remove("bad");
@@ -368,7 +365,7 @@ function updateSelectionUI() {
   }
   const k = classifyDiscard(cards);
   const match = k.ok && (k.kind === "single" || k.kind === "set") && R.open.some((c) => c.r === cards[0].r);
-  hint.textContent = k.ok ? `Selected: ${cards.map(cardText).join(" ")} · ${k.label} ✓${match ? " · matches the open card, no pick needed" : ""}` : k.reason;
+  hint.textContent = k.ok ? `Selected: ${cards.map(cardText).join(" ")} · ${k.label} ✓${match ? " · matches the open card, turn ends with no pick" : ""}` : k.reason;
   hint.classList.toggle("bad", !k.ok);
   btn.textContent = `Discard ${cards.length}`;
   btn.disabled = !k.ok;
@@ -384,7 +381,6 @@ $("t-hand").addEventListener("click", (e) => {
   updateSelectionUI();
 });
 $("btn-discard").onclick = () => {
-  if ($("btn-discard").dataset.skip) { send({ type: "skip" }); return; }
   if (!selected.size) return;
   send({ type: "discard", ids: [...selected] });
   selected.clear();
@@ -578,7 +574,16 @@ function moments(prev, cur) {
         const from = document.querySelector(`.opp[data-pid="${R.turnPid}"]`);
         if (from) R.pending.forEach((c, i) => setTimeout(() => fx.fly(from, $("t-open"), cardHtml(c), 380), i * 60));
       }
-      if (R.matched) { setTimeout(() => { sfx.ding(); fx.pop($("t-open")); fx.confetti(25, 0.3); }, 250); }
+    }
+    // someone matched the open card: their discard lands and the turn moves on
+    if ((R.matchSeq || 0) > (PR.matchSeq || 0) && R.lastMatch) {
+      const m = R.lastMatch;
+      sfx.flick();
+      if (m.pid !== cur.me) {
+        const from = document.querySelector(`.opp[data-pid="${m.pid}"]`);
+        if (from) m.cards.forEach((c, i) => setTimeout(() => fx.fly(from, $("t-open"), cardHtml(c), 380), i * 60));
+      }
+      setTimeout(() => { sfx.ding(); fx.pop($("t-open")); fx.confetti(25, 0.3); }, 250);
     }
     // a turn ended (picked, skipped or timed out)
     if (R.turnsTaken > PR.turnsTaken) {
@@ -588,7 +593,7 @@ function moments(prev, cur) {
         const before = new Set((PR.hand || []).map((c) => c.id));
         (R.hand || []).forEach((c) => { if (!before.has(c.id)) newCardIds.add(c.id); });
         renderTable();
-      } else if (PR.phase !== "pick" || !PR.matched) {
+      } else if ((R.matchSeq || 0) === (PR.matchSeq || 0)) {
         const to = document.querySelector(`.opp[data-pid="${who}"]`);
         if (to) fx.fly($("t-deck"), to, '<div class="card back" style="width:40px;height:56px"></div>', 380);
       }

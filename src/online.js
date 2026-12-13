@@ -156,6 +156,8 @@ export class Table extends DurableObject {
         openFrom: R.openFrom,
         pending: R.pending,
         matched: !!R.matched,
+        matchSeq: R.matchSeq || 0,
+        lastMatch: R.lastMatch || null,
         turnPid: this.turnPid(),
         phase: R.phase,
         turnEndsAt: R.turnEndsAt,
@@ -257,6 +259,12 @@ export class Table extends DurableObject {
     // house rule: throwing the same rank as an open card means you don't have to pick
     R.matched = (k.kind === "single" || k.kind === "set") && R.open.some((c) => c.r === cards[0].r);
     R.lastAction = { pid, text: `${this.player(pid).name} discarded ${cards.map(cardText).join(" ")}` };
+    // a match ends the turn straight away, no pick
+    if (R.matched) {
+      R.matchSeq = (R.matchSeq || 0) + 1;
+      R.lastMatch = { pid, cards };
+      this.doSkip(pid);
+    }
     return null;
   }
 
@@ -346,8 +354,10 @@ export class Table extends DurableObject {
       const top = hand.reduce((a, c) => (c.r > a.r ? c : a), hand[0]);
       this.doDiscard(pid, [top.id]);
     }
-    if (R.matched) this.doSkip(pid);
-    else this.doPick(pid, "deck");
+    if (R.phase === "pick") {
+      if (R.matched) this.doSkip(pid);
+      else this.doPick(pid, "deck");
+    }
     R.lastAction = { pid, text: `${p.name} ran out of time: ${R.lastAction.text.replace(p.name + " ", "")}` };
   }
 

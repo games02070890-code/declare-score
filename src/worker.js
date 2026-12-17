@@ -158,7 +158,7 @@ export class Room extends DurableObject {
         return json({ error: "No photo received." }, 400);
       if (body.image.length > 2_500_000) return json({ error: "Photo too large." }, 413);
       try {
-        const cards = await readCards(this.env, body.image);
+        const cards = await readCards(this.env, body.image, state.packs || 1);
         this.track({ photo_scans: 1 });
         return json({ cards });
       } catch (e) {
@@ -543,52 +543,66 @@ function publicState(state) {
 const RANK_VALUES = { A: 1, J: 11, Q: 12, K: 13 };
 for (let n = 2; n <= 10; n++) RANK_VALUES[String(n)] = n;
 
-const CARD_PROMPT = `This photo shows playing cards from a card game, held in a hand or laid on a table.
-List every card you can see. For each card give only its rank: A, 2, 3, 4, 5, 6, 7, 8, 9, 10, J, Q or K. Ignore suits.
-Count each physical card once, even if it overlaps another card. Do not include the backs of cards.
-Reply with JSON only, in exactly this form: {"cards": ["A", "7", "K"]}`;
+const CARD_PROMPT = `This photo shows a player's playing cards, fanned in a hand or spread on a table.
+Each physical card has its rank and suit printed in TWO corners (top-left and bottom-right). Those two corners belong to the SAME card, so count every card only once.
+Work card by card from left to right. For each card write its rank and suit, for example "7S" (seven of spades), "10H", "QD", "AC".
+Ranks: A 2 3 4 5 6 7 8 9 10 J Q K. Suits: S spades, H hearts, D diamonds, C clubs.
+Only list cards whose face you can actually see. Ignore card backs, the table and anything else. Do not guess hidden cards.
+Reply with JSON only, exactly in this form: {"count": 3, "cards": ["7S", "10H", "QD"]}`;
 
-async function readCards(env, dataUrl) {
-  const result = await env.AI.run("@cf/meta/llama-4-scout-17b-16e-instruct", {
-    messages: [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: CARD_PROMPT },
-          { type: "image_url", image_url: { url: dataUrl } },
-        ],
-      },
-    ],
-    max_tokens: 200,
-    temperature: 0,
-  });
-  return parseCards(result?.response ?? result);
+const VISION_MODELS = ["@cf/qwen/qwen3.8-27b", "@cf/meta/llama-4-scout-17b-16e-instruct"];
+
+async function readCards(env, dataUrl, packs = 1) {
+  // try the stronger model first, fall back to the older one if it fails or finds nothing
+  for (const model of VISION_MODELS) {
+    try {
+      const opts = {
+        messages: [{ role: "user", content: [{ type: "text", text: CARD_PROMPT }, { type: "image_url", image_url: { url: dataUrl } }] }],
+        max_tokens: model.includes("qwen") ? 1500 : 300,
+        temperature: 0,
+      };
+      if (model.includes("qwen")) opts.reasoning_effort = "low";
+      const result = await env.AI.run(model, opts);
+      const answer = result?.choices?.[0]?.message?.content ?? result?.response ?? result;
+      const cards = parseCards(answer, packs);
+      if (cards.length) return cards;
+    } catch (e) {
+      console.log("card reader failed", model, String(e));
+    }
+  }
+  return [];
 }
 
-export function parseCards(answer) {
+export function parseCards(answer, packs = 1) {
   let list = null;
   if (answer && typeof answer === "object" && Array.isArray(answer.cards)) list = answer.cards;
   else {
-    const text = String(answer ?? "");
-    const m = text.match(/\{[\s\S]*\}/);
-    if (m) {
+    const text = String(answer ?? "").replace(/<think>[\s\S]*?<\/think>/g, "");
+    const all = [...text.matchAll(/\{[^{}]*"cards"[^{}]*\}/g)];
+    for (const m of all.reverse()) {
       try {
         const obj = JSON.parse(m[0]);
-        if (Array.isArray(obj.cards)) list = obj.cards;
+        if (Array.isArray(obj.cards)) { list = obj.cards; break; }
       } catch {}
     }
     if (!list) list = text.match(/\b(10|[2-9]|[AJQK])\b/gi) || [];
   }
   const out = [];
+  const seen = {};
   for (let c of list) {
-    c = String(c).trim().toUpperCase();
-    if (c === "ACE") c = "A";
-    else if (c === "JACK") c = "J";
-    else if (c === "QUEEN") c = "Q";
-    else if (c === "KING") c = "K";
-    else c = c.replace(/[^0-9AJQK]/g, "");
-    if (c === "1") c = "A";
-    if (c in RANK_VALUES) out.push(c);
+    c = String(c).trim().toUpperCase().replace("♠", "S").replace("♥", "H").replace("♦", "D").replace("♣", "C");
+    c = c.replace(/^ACE/, "A").replace(/^JACK/, "J").replace(/^QUEEN/, "Q").replace(/^KING/, "K");
+    const m = c.match(/^(10|[2-9]|1|[AJQK])\s*(?:OF\s*)?([SHDC])?/);
+    if (!m) continue;
+    const rank = m[1] === "1" ? "A" : m[1];
+    if (!(rank in RANK_VALUES)) continue;
+    // the same card (rank + suit) can appear at most once per pack: drop repeats from double-read corners
+    if (m[2]) {
+      const key = rank + m[2];
+      seen[key] = (seen[key] || 0) + 1;
+      if (seen[key] > packs) continue;
+    }
+    out.push(rank);
   }
   return out.slice(0, 20);
 }

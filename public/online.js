@@ -135,6 +135,7 @@ function connect(code) {
     else ws.send(JSON.stringify({ type: "peek" }));
   };
   ws.onmessage = (e) => {
+    lastHeard = Date.now();
     const m = JSON.parse(e.data);
     if (m.type === "joined") {
       session = { code: m.code, playerId: m.playerId, token: m.token };
@@ -183,10 +184,20 @@ function connect(code) {
     setTimeout(() => connect(session?.code || S?.code || joinCode), 500 * retry);
   };
 }
-setInterval(() => { if (ws && ws.readyState === 1) ws.send('{"type":"ping"}'); }, 5000);
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && (session || S) && (!ws || ws.readyState > 1)) connect(session?.code || S.code);
-});
+// a connection can look open after the phone sleeps but be dead: reconnect if the server goes quiet
+let lastHeard = Date.now();
+const reconnectNow = () => { lastHeard = Date.now(); connect(session?.code || S?.code); };
+setInterval(() => {
+  if (ws && ws.readyState === 1) ws.send('{"type":"ping"}');
+  if ((session || S) && document.visibilityState === "visible" && Date.now() - lastHeard > 15000) reconnectNow();
+}, 5000);
+const wakeUp = () => {
+  if (document.visibilityState !== "visible" || !(session || S)) return;
+  if (!ws || ws.readyState > 1 || Date.now() - lastHeard > 8000) reconnectNow();
+};
+document.addEventListener("visibilitychange", wakeUp);
+window.addEventListener("pageshow", wakeUp);
+window.addEventListener("online", () => { if (session || S) reconnectNow(); });
 const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); else toast("Not connected, trying again…"); };
 
 function goHome() {

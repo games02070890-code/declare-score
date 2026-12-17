@@ -234,6 +234,7 @@
     };
 
     ws.onmessage = (ev) => {
+      lastHeard = Date.now();
       const msg = JSON.parse(ev.data);
       if (msg.type === "joined") {
         session = { code: msg.code, playerId: msg.playerId, token: msg.token };
@@ -265,8 +266,14 @@
         toast(msg.error);
         if (pendingJoin) { pendingJoin = null; ws.onclose = null; ws.close(); ws = null; }
       } else if (msg.type === "kicked") {
+        const wasPlayer = session && session.playerId ? session.code : null;
         toast(session?.table ? "This screen was disconnected from the game" : "You are no longer in this game");
         leave();
+        if (wasPlayer) {
+          // e.g. an old saved seat that was removed: offer to join this game again
+          $("join-code").value = wasPlayer;
+          show("join");
+        }
       }
     };
 
@@ -289,11 +296,24 @@
     else toast("Not connected, trying again…");
   }
 
-  // keep the connection warm on phones that sleep
-  setInterval(() => { if (ws && ws.readyState === 1) ws.send('{"type":"ping"}'); }, 25000);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && session && (!ws || ws.readyState > 1)) connect();
-  });
+  // keep the connection alive. iPads and iPhones can leave a dead connection looking "open"
+  // after sleep or a network switch, so the screen silently stops updating. If the server
+  // hasn't answered for 25 seconds, reconnect.
+  let lastHeard = Date.now();
+  setInterval(() => {
+    if (!session || !ws || document.visibilityState !== "visible") return;
+    if (ws.readyState === 1) ws.send('{"type":"ping"}');
+    if (ws.readyState <= 1 && Date.now() - lastHeard > 25000) { lastHeard = Date.now(); connect(); }
+  }, 10000);
+  const wakeUp = () => {
+    if (!session || document.visibilityState !== "visible") return;
+    // coming back from the background: don't trust the old connection
+    if (!ws || ws.readyState > 1 || Date.now() - lastHeard > 12000) { lastHeard = Date.now(); connect(); }
+    else if (ws.readyState === 1) ws.send('{"type":"ping"}');
+  };
+  document.addEventListener("visibilitychange", wakeUp);
+  window.addEventListener("pageshow", wakeUp);
+  window.addEventListener("online", () => { if (session) { lastHeard = Date.now(); connect(); } });
 
   // ---------- late joining / coming back ----------
   function showPick(msg) {
@@ -668,7 +688,7 @@
     st.textContent = "Reading your cards…";
     st.classList.remove("hidden");
     try {
-      const image = await shrink(file, 1280);
+      const image = await shrink(file, 1600);
       const res = await fetch(`/api/room/${session.code}/scan`, {
         method: "POST",
         headers: { "content-type": "application/json" },

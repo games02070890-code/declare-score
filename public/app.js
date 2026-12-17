@@ -2,6 +2,7 @@
   const $ = (id) => document.getElementById(id);
   const STORE = "declare.session";
   const NAME = "declare.name";
+  const RECENT = "declare.recent"; // games this device was in, so a closed tab can find its way back
 
   let session = load(STORE); // { code, playerId, token }
   let state = null;
@@ -16,6 +17,52 @@
   }
   function store(k, v) {
     try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {}
+  }
+
+  // ---------- recent games ----------
+  const RECENT_MS = 2 * 86400 * 1000;
+  const kindOf = (x) => (x.table ? "table" : x.watch ? "watch" : "player");
+  function recentList() {
+    const l = load(RECENT);
+    return Array.isArray(l) ? l.filter((r) => r && r.code && Date.now() - (r.at || 0) < RECENT_MS) : [];
+  }
+  function remember(sess, name) {
+    if (!sess?.code) return;
+    const l = recentList().filter((r) => !(r.code === sess.code && kindOf(r) === kindOf(sess)));
+    l.unshift({ ...sess, name: name || "Declare", at: Date.now() });
+    store(RECENT, l.slice(0, 6));
+  }
+  function forget(sess) {
+    if (!sess?.code) return;
+    store(RECENT, recentList().filter((r) => !(r.code === sess.code && kindOf(r) === kindOf(sess))));
+  }
+  function renderRecent() {
+    const l = recentList().filter((r) => !(session && r.code === session.code && kindOf(r) === kindOf(session) && state));
+    const box = $("recent");
+    box.classList.toggle("hidden", !l.length);
+    if (!l.length) return;
+    const label = (r) => (r.table ? "Back to scoreboard" : r.watch ? "Back to scoreboard (watch)" : "Back to game");
+    box.innerHTML = `<p class="muted small">Your recent games</p>` + l.map((r, i) =>
+      `<button class="btn" data-recent="${i}"><span>${label(r)}: ${esc(r.name)}</span><small>${esc(r.code)}</small></button>`).join("");
+    box.querySelectorAll("[data-recent]").forEach((b) => (b.onclick = () => {
+      const r = l[Number(b.dataset.recent)];
+      const { name, at, ...sess } = r;
+      session = sess;
+      store(STORE, session);
+      connect();
+    }));
+  }
+
+  // keep the game in the address bar, so a refresh or a reopened tab comes back to it
+  function syncUrl() {
+    if (!session?.code) return;
+    let url = "/";
+    if (session.table) url = `/?screen=${session.code}#${session.tableToken}`;
+    else if (session.watch) url = `/?watch=${session.code}`;
+    else if (session.playerId) url = `/?join=${session.code}`;
+    if (location.pathname + location.search + location.hash !== url) {
+      try { history.replaceState(null, "", url); } catch {}
+    }
   }
 
   // ---------- screens ----------
@@ -117,7 +164,7 @@
   });
 
   // ---------- rejoin ----------
-  if (session) $("btn-rejoin").classList.remove("hidden");
+  // the recent games list replaces the single "Rejoin last table game" button
   try { if (JSON.parse(localStorage.getItem("declare.online"))) $("btn-rejoin-online").classList.remove("hidden"); } catch {}
   document.querySelector(".mode-card.online")?.addEventListener("click", (e) => {
     e.preventDefault();
@@ -144,6 +191,8 @@
   }
   function leave() {
     if (session?.playerId && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "leave" }));
+    forget(session);
+    try { history.replaceState(null, "", "/"); } catch {}
     session = null;
     state = null;
     store(STORE, null);
@@ -153,6 +202,7 @@
     $("btn-rejoin").classList.add("hidden");
     releaseWake();
     show("home");
+    renderRecent();
   }
 
   // ---------- connection ----------
@@ -189,22 +239,42 @@
         session = { code: msg.code, playerId: msg.playerId, token: msg.token };
         store(STORE, session);
         pendingJoin = null;
+        $("pick").classList.add("hidden");
       } else if (msg.type === "state") {
         state = msg.state;
+        if (session) { remember(session, state.name); syncUrl(); }
         render();
+      } else if (msg.type === "needApproval") {
+        showPick(msg);
+      } else if (msg.type === "waiting") {
+        $("pick-choose").classList.add("hidden");
+        $("pick-wait").classList.remove("hidden");
+        $("pick-wait-text").textContent = `${msg.name}, the host has been asked to let you in. Keep this page open.`;
+      } else if (msg.type === "denied") {
+        $("pick").classList.add("hidden");
+        pendingJoin = null;
+        toast("The host didn't let you in");
+        if (ws) { ws.onclose = null; ws.close(); ws = null; }
+        show("join");
+      } else if (msg.type === "tableLink") {
+        const url = `${location.origin}/?screen=${state.code}#${msg.token}`;
+        $("sheet-table-qr").innerHTML = qrSvg(url, 4);
+        $("sheet-table-qr").classList.remove("hidden");
+        $("btn-table-link").classList.add("hidden");
       } else if (msg.type === "error") {
         toast(msg.error);
         if (pendingJoin) { pendingJoin = null; ws.onclose = null; ws.close(); ws = null; }
       } else if (msg.type === "kicked") {
-        toast("You are no longer in this game");
+        toast(session?.table ? "This screen was disconnected from the game" : "You are no longer in this game");
         leave();
       }
     };
 
     ws.onclose = (ev) => {
       if (pendingJoin) {
+        toast(pendingJoin.asked ? "Connection lost. Scan the code again." : "Game not found. Check the code.");
         pendingJoin = null;
-        toast("Game not found. Check the code.");
+        $("pick").classList.add("hidden");
         return;
       }
       if (!session) return;
@@ -224,6 +294,72 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && session && (!ws || ws.readyState > 1)) connect();
   });
+
+  // ---------- late joining / coming back ----------
+  function showPick(msg) {
+    if (!pendingJoin) return;
+    pendingJoin.asked = true;
+    $("pick-choose").classList.remove("hidden");
+    $("pick-wait").classList.add("hidden");
+    $("pick-name").value = pendingJoin.name || "";
+    const ul = $("pick-list");
+    ul.innerHTML = "";
+    for (const p of msg.players) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${esc(p.name)}${p.left ? ' <span class="muted small">left</span>' : ""}</span>`;
+      const b = document.createElement("button");
+      b.className = "btn small";
+      b.textContent = "That's me";
+      b.onclick = () => ws && ws.send(JSON.stringify({ type: "request", claim: p.id }));
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+    $("pick").classList.remove("hidden");
+  }
+  $("btn-pick-new").addEventListener("click", () => {
+    const name = $("pick-name").value.trim();
+    if (!name) return toast("Enter your name");
+    store(NAME, name);
+    if (ws) ws.send(JSON.stringify({ type: "request", name }));
+  });
+  $("btn-pick-cancel").addEventListener("click", () => {
+    $("pick").classList.add("hidden");
+    pendingJoin = null;
+    if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  });
+
+  let apReq = null;
+  function renderApprovals() {
+    const req = amHost() ? (state.requests || [])[0] : null;
+    $("approve").classList.toggle("hidden", !req);
+    if (!req) { apReq = null; return; }
+    if (apReq === req.id) return; // keep what the host typed
+    apReq = req.id;
+    const back = !!req.claim;
+    const wasLeft = back && !state.players.some((p) => p.id === req.claim);
+    $("ap-title").textContent = back ? `${req.name} wants to come back` : `${req.name} wants to join`;
+    $("ap-text").textContent = back
+      ? (wasLeft ? "They left earlier. Their scores so far are kept." : "They are reconnecting from a new phone or browser. The old one will be signed out.")
+      : `They join from round ${state.rounds.length + 1}. Missed rounds are blank.`;
+    $("ap-start-wrap").classList.toggle("hidden", back);
+    $("ap-start-hint").classList.toggle("hidden", back);
+    $("ap-start").value = state.highest || 0;
+    $("ap-start-hint").textContent = `Filled in with the highest total in the game (${state.highest || 0}). Lower it to help them catch up.`;
+  }
+  $("btn-ap-yes").addEventListener("click", () => {
+    if (!apReq) return;
+    send({ type: "approve", reqId: apReq, start: Number($("ap-start").value) || 0 });
+    $("approve").classList.add("hidden");
+  });
+  $("btn-ap-no").addEventListener("click", () => {
+    if (!apReq) return;
+    send({ type: "deny", reqId: apReq });
+    $("approve").classList.add("hidden");
+  });
+  $("btn-unstart").addEventListener("click", () => {
+    if (confirm("Go back to the waiting room so more players can join? No rounds have been scored yet.")) send({ type: "unstart" });
+  });
+  $("btn-table-link").addEventListener("click", () => send({ type: "tableLink" }));
 
   // ---------- render ----------
   const nameOf = (id) => id === "table" ? "Table screen" : state.players.find((p) => p.id === id)?.name || "?";
@@ -249,6 +385,7 @@
     else if (state.status === "lobby") renderLobby();
     else renderGame();
     renderSheet();
+    renderApprovals();
   }
 
   function renderLobby() {
@@ -294,6 +431,7 @@
     $("panel-entry").classList.toggle("hidden", !showEntry);
     document.querySelector(".game-grid").classList.toggle("with-entry", showEntry);
     if (showEntry) renderEntry();
+    $("btn-unstart").classList.toggle("hidden", !(amHost() && state.status === "playing" && done === 0));
 
     // count my cards (everyone, while playing)
     $("panel-mine").classList.toggle("hidden", finished || !session.playerId);
@@ -407,6 +545,7 @@
     const ps = [...state.players, ...lefts];
     const totalOf = (p) => (p.id in state.totals ? state.totals[p.id] : p.total);
     let html = `<table><thead><tr><th>#</th>${ps.map((p) => `<th class="${p.rounds !== undefined ? "gone" : ""}">${esc(p.name)}</th>`).join("")}</tr></thead><tbody>`;
+    if (ps.some((p) => p.start)) html += `<tr class="start-row"><td>Start</td>${ps.map((p) => `<td>${p.start || ""}</td>`).join("")}</tr>`;
     state.rounds.forEach((r, i) => {
       html += `<tr><td>${i + 1}</td>${ps.map((p) => {
         let cls = "";
@@ -451,6 +590,9 @@
       $("sheet-qr").dataset.code = state.code;
     }
     $("sheet-host").classList.toggle("hidden", !amHost());
+    const canTable = state.hasTable && session?.playerId && (amHost() || state.hostId === "table");
+    $("sheet-table").classList.toggle("hidden", !canTable);
+    if ($("sheet").classList.contains("hidden")) { $("sheet-table-qr").classList.add("hidden"); $("btn-table-link").classList.remove("hidden"); }
     const ul = $("sheet-players");
     ul.innerHTML = "";
     const candidates = [...state.players];
@@ -611,6 +753,7 @@
     const cols = [...state.players.map((p) => ({ ...p, total: state.totals[p.id] })), ...lefts.map((p) => ({ ...p, gone: true }))];
     html += `<div class="grid-wrap"><table class="sg"><thead><tr><th class="rl">Round</th>` +
       cols.map((p) => `<th class="${p.gone ? "gone" : ""}">${esc(p.name)}</th>`).join("") + `</tr></thead><tbody>`;
+    if (cols.some((p) => p.start)) html += `<tr class="start-row"><th>Start</th>` + cols.map((p) => `<td>${p.start || ""}</td>`).join("") + `</tr>`;
     for (let i = 0; i < state.totalRounds; i++) {
       const r = state.rounds[i];
       const rowCls = r ? "" : i === done && !finished ? "now" : "later";
@@ -721,17 +864,26 @@
 
   // ---------- start ----------
   const params = new URLSearchParams(location.search);
-  const joinCode = params.get("join");
-  const watchCode = params.get("watch");
-  if (watchCode) {
-    history.replaceState(null, "", "/");
-    session = { code: watchCode.toUpperCase().replace(/[^A-Z0-9]/g, ""), watch: true };
+  const clean = (c) => (c || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const joinCode = clean(params.get("join"));
+  const watchCode = clean(params.get("watch"));
+  const screenCode = clean(params.get("screen"));
+  const screenToken = decodeURIComponent(location.hash.slice(1));
+  if (screenCode && screenToken) {
+    // table screen link (also what a reconnect QR opens)
+    session = { code: screenCode, table: true, tableToken: screenToken };
+    store(STORE, session);
+    connect();
+  } else if (watchCode) {
+    session = { code: watchCode, watch: true };
     store(STORE, session);
     connect();
   } else if (joinCode) {
-    history.replaceState(null, "", "/");
-    if (session && session.code === joinCode.toUpperCase()) connect();
+    const mine = recentList().find((r) => r.code === joinCode && r.playerId);
+    if (session && session.code === joinCode) connect();
+    else if (mine) { const { name, at, ...sess } = mine; session = sess; store(STORE, session); connect(); }
     else {
+      history.replaceState(null, "", "/");
       $("join-code").value = joinCode.toUpperCase();
       show("join");
       (savedName ? $("btn-join") : $("join-name")).focus();
@@ -739,5 +891,6 @@
   } else if (session) {
     connect();
   }
+  renderRecent();
   refreshInstall();
 })();

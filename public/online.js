@@ -130,6 +130,7 @@ function connect(code) {
     retry = 0;
     $("conn").classList.add("hidden");
     if (mode === "join" && pendingName) ws.send(JSON.stringify({ type: "join", name: pendingName }));
+    else if (mode === "ask") ws.send(JSON.stringify({ type: "join", name: pendingName || load(NAME) || "Player" }));
     else if (mode === "play" && session) ws.send(JSON.stringify({ type: "rejoin", playerId: session.playerId, token: session.token }));
     else ws.send(JSON.stringify({ type: "peek" }));
   };
@@ -140,6 +141,18 @@ function connect(code) {
       store(STORE, session);
       mode = "play";
       pendingName = null;
+      $("sh-pick").classList.add("hidden");
+      try { history.replaceState(null, "", `/online?join=${m.code}`); } catch {}
+    } else if (m.type === "needApproval") {
+      showPick(m);
+    } else if (m.type === "waiting") {
+      $("pk-choose").classList.add("hidden");
+      $("pk-wait").classList.remove("hidden");
+      $("pk-wait-text").textContent = `${m.name}, the host has been asked to let you in. Keep this page open.`;
+    } else if (m.type === "denied") {
+      $("sh-pick").classList.add("hidden");
+      mode = "peek";
+      toast("The host didn't let you in");
     } else if (m.type === "state") {
       const prev = S;
       S = m.state;
@@ -211,6 +224,48 @@ async function copyLink() {
 $("btn-wa").onclick = share; $("m-wa").onclick = share;
 $("btn-copy").onclick = copyLink; $("m-copy").onclick = copyLink;
 
+// ---------- late joining / coming back ----------
+function showPick(m) {
+  mode = "ask";
+  $("pk-choose").classList.remove("hidden");
+  $("pk-wait").classList.add("hidden");
+  $("pk-name").value = pendingName || load(NAME) || "";
+  $("pk-list").innerHTML = m.players.map((p) => `<div class="pl"><span class="nm">${esc(p.name)}${p.left ? ' <span class="dim small">left</span>' : ""}</span><button class="btn small light" data-claim="${p.id}">That's me</button></div>`).join("");
+  $("pk-list").querySelectorAll("[data-claim]").forEach((b) => (b.onclick = () => send({ type: "request", claim: b.dataset.claim })));
+  $("sh-pick").classList.remove("hidden");
+}
+$("pk-new").onclick = () => {
+  const name = $("pk-name").value.trim();
+  if (!name) return toast("Enter your name");
+  store(NAME, name);
+  send({ type: "request", name });
+};
+$("pk-cancel").onclick = () => { $("sh-pick").classList.add("hidden"); location.href = "/"; };
+
+let apReq = null;
+function renderApprovals() {
+  const req = isHost() ? (S.requests || [])[0] : null;
+  $("sh-approve").classList.toggle("hidden", !req);
+  if (!req) { apReq = null; return; }
+  if (apReq === req.id) return;
+  apReq = req.id;
+  const back = !!req.claim;
+  const wasLeft = back && P(req.claim)?.left;
+  $("ap-title").textContent = back ? `${req.name} wants to come back` : `${req.name} wants to join`;
+  $("ap-text").textContent = back
+    ? (wasLeft ? "They left earlier. Their score is kept and they play from the next deal." : "They are reconnecting from a new phone or browser. The old one will be signed out.")
+    : "They play from the next deal.";
+  $("ap-start-wrap").classList.toggle("hidden", back);
+  $("ap-start-hint").classList.toggle("hidden", back);
+  $("ap-start").value = S.highest || 0;
+  $("ap-start-hint").textContent = `Filled in with the highest total in the game (${S.highest || 0}). Lower it to help them catch up.`;
+}
+$("ap-yes").onclick = () => { if (apReq) { send({ type: "approve", reqId: apReq, start: Number($("ap-start").value) || 0 }); $("sh-approve").classList.add("hidden"); } };
+$("ap-no").onclick = () => { if (apReq) { send({ type: "deny", reqId: apReq }); $("sh-approve").classList.add("hidden"); } };
+$("m-unstart").onclick = () => {
+  if (confirm("Go back to the waiting room? The cards dealt for round 1 are thrown in and more players can join.")) { send({ type: "unstart" }); $("sh-menu").classList.add("hidden"); }
+};
+
 // ---------- render ----------
 function render() {
   if (!S) return;
@@ -219,6 +274,7 @@ function render() {
   else if (S.status === "playing") renderTable();
   else renderResult();
   renderMenu();
+  renderApprovals();
   refreshInstall();
 }
 
@@ -232,12 +288,13 @@ function renderInvite() {
   show("s-invite");
   const host = P(S.hostId);
   const ps = S.players.filter((p) => !p.left);
+  $("inv-name-wrap").classList.remove("hidden"); $("btn-join").classList.remove("hidden");
   if (S.status !== "lobby") {
-    $("inv-card").innerHTML = `<div class="gn">${esc(S.name)}</div><div class="dim">This game has already started.</div>`;
-    $("inv-name-wrap").classList.add("hidden"); $("btn-join").classList.add("hidden");
+    $("inv-card").innerHTML = `<div class="gn">${esc(S.name)}</div><div class="dim">This game has already started. Were you playing, or want to join? Enter your name and the host will be asked to let you in.</div>`;
+    $("btn-join").textContent = "Join or rejoin";
     return;
   }
-  $("inv-name-wrap").classList.remove("hidden"); $("btn-join").classList.remove("hidden");
+  $("btn-join").textContent = "Join game";
   $("inv-card").innerHTML = `<div class="dim">${esc(host ? host.name : "A friend")} invited you to play</div>
     <div class="gn">${esc(S.name)}</div>
     <div class="avs">${ps.map((p) => `<div class="av">${esc(p.name[0].toUpperCase())}</div>`).join("")}</div>
@@ -309,7 +366,10 @@ function renderTable() {
   // message
   const declOpen = R.turnsTaken >= R.declareAfter;
   let msg;
-  if (myTurn && R.phase === "discard") {
+  const sittingOut = !R.order.includes(S.me) || me()?.waitNext;
+  if (sittingOut) {
+    msg = `<b>You're in!</b> You'll get cards at the next deal.<span class="sub">${esc(turnName)} is playing now.</span>`;
+  } else if (myTurn && R.phase === "discard") {
     msg = `<b>Your turn.</b> Step 1: tap cards to discard. Step 2: take a card from the deck or ${R.openFrom ? esc(nameOf(R.openFrom)) + "'s discard" : "the open card"}.
       <span class="sub">${declOpen ? "You can declare now instead of discarding. " : ""}Throw the same rank as the open card and your turn ends with no pick. If time runs out, your highest card is discarded and you draw from the deck.</span>`;
   } else if (myTurn) {
@@ -502,6 +562,7 @@ $("btn-menu").onclick = $("btn-menu2").onclick = () => $("sh-menu").classList.re
 
 function renderMenu() {
   $("m-code").textContent = S.code;
+  $("m-unstart").classList.toggle("hidden", !(isHost() && S.status === "playing" && S.results.length === 0));
   $("m-host").classList.toggle("hidden", !isHost());
   if (!isHost()) return;
   $("m-players").innerHTML = S.players.filter((p) => !p.left && p.id !== S.me).map((p) =>

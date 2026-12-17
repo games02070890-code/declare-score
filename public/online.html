@@ -13,8 +13,8 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" sizes="180x180" />
   <title>Declare Online</title>
-  <link rel="stylesheet" href="/online.css?v=4" />
-  <link rel="modulepreload" href="/online.js?v=7" />
+  <link rel="stylesheet" href="/online.css?v=5" />
+  <link rel="modulepreload" href="/online.js?v=8" />
   <link rel="modulepreload" href="/online-rules.js" />
   <link rel="modulepreload" href="/faces.js" />
   <link rel="modulepreload" href="/sfx.js?v=7" />
@@ -138,11 +138,36 @@
     <div id="m-host" class="hidden"><p class="dim small">Players: hand over hosting or remove someone who left</p><div class="plist" id="m-players"></div></div>
     <div class="snd-row"><span class="dim small">Sound</span>
       <button class="pill" data-snd="all">🔊 All + music</button><button class="pill" data-snd="fx">🔈 Effects</button><button class="pill" data-snd="off">🔇 Mute</button></div>
+    <button class="btn outline hidden" id="m-unstart">Back to waiting room</button>
     <button class="btn ghost btn-leave">Leave game</button>
     <button class="btn light" data-close>Close</button>
     <details class="credits"><summary>Credits</summary>
       <p>Air horn by Jurij, crowd cheer and applause by DRAGON-STUDIO, victory fanfare by Giovanni Rapiti, losing horn by u_l5xum8z250, party music by Aleksandar Curcic. All from Pixabay.</p>
     </details>
+  </div></div>
+
+  <!-- game already going: who are you? -->
+  <div id="sh-pick" class="sheet hidden"><div class="sheet-card">
+    <div id="pk-choose">
+      <h3>This game is already going</h3>
+      <p class="dim small">Pick your name to get your seat and score back. The host will be asked to let you in.</p>
+      <div class="plist" id="pk-list"></div>
+      <p class="dim small">Not on the list? New players join from the next deal.</p>
+      <label>Your name<input id="pk-name" maxlength="20" autocomplete="off" /></label>
+      <button class="btn yellow" id="pk-new">I'm new, ask to join</button>
+    </div>
+    <div id="pk-wait" class="hidden"><h3>Asking the host…</h3><p class="dim" id="pk-wait-text"></p></div>
+    <button class="btn light" id="pk-cancel">Cancel</button>
+  </div></div>
+
+  <!-- host: approve someone -->
+  <div id="sh-approve" class="sheet hidden"><div class="sheet-card">
+    <h3 id="ap-title"></h3>
+    <p class="dim" id="ap-text"></p>
+    <label id="ap-start-wrap">Starting score<input id="ap-start" type="number" inputmode="numeric" pattern="[0-9]*" min="0" /></label>
+    <p class="dim small" id="ap-start-hint"></p>
+    <button class="btn yellow" id="ap-yes">Let them in</button>
+    <button class="btn light" id="ap-no">No</button>
   </div></div>
 
   <!-- add to home screen guide -->
@@ -155,6 +180,6 @@
     <button class="btn outline" data-close>Got it</button>
   </div></div>
 
-  <script type="module" src="/online.js?v=7"></script>
+  <script type="module" src="/online.js?v=8"></script>
 </body>
 </html>

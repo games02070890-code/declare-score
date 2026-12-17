@@ -110,9 +110,14 @@ export class Table extends DurableObject {
   }
   totals() {
     const t = {};
-    for (const p of this.state.players) t[p.id] = 0;
+    for (const p of this.state.players) t[p.id] = p.start || 0;
     for (const r of this.state.results) for (const [id, v] of Object.entries(r.final)) if (id in t) t[id] += v;
     return t;
+  }
+  highest() {
+    const t = this.totals();
+    const vals = this.active().map((p) => t[p.id]);
+    return vals.length ? Math.max(...vals) : 0;
   }
   turnPid() {
     const R = this.state.round;
@@ -139,6 +144,8 @@ export class Table extends DurableObject {
         name: p.name,
         left: !!p.left,
         away: !!p.away,
+        start: p.start || 0,
+        waitNext: !!p.waitNext || !!(R && !R.order.includes(p.id)),
         net: p.left ? "off" : this.netOf(p.id, connected),
         cards: R && R.hands[p.id] ? R.hands[p.id].length : 0,
         total: totals[p.id],
@@ -146,6 +153,8 @@ export class Table extends DurableObject {
       results: s.results.map((r) => ({ n: r.n, declarer: r.declarer, result: r.result, raw: r.raw, final: r.final })),
       lastResult: s.status !== "playing" && s.results.length ? s.results[s.results.length - 1] : null,
       round: null,
+      requests: pid && pid === s.hostId ? (s.requests || []).map((r) => ({ id: r.id, name: r.name, claim: r.claim })) : [],
+      highest: this.highest(),
     };
     if (R) {
       v.round = {
@@ -199,6 +208,7 @@ export class Table extends DurableObject {
   // ---------- game flow ----------
   deal() {
     const s = this.state;
+    for (const p of s.players) delete p.waitNext;
     const act = this.active();
     s.dealer = (s.dealer + 1) % act.length;
     const order = [];
@@ -239,7 +249,8 @@ export class Table extends DurableObject {
     R.turnsTaken++;
     for (let i = 0; i < R.order.length; i++) {
       R.turn = (R.turn + 1) % R.order.length;
-      if (!this.player(R.order[R.turn]).left) break;
+      const q = this.player(R.order[R.turn]);
+      if (!q.left && !q.waitNext) break;
     }
     R.phase = "discard";
     this.startTurn();
@@ -320,7 +331,7 @@ export class Table extends DurableObject {
     const R = s.round;
     if (R.turnsTaken < R.order.length) return "You can declare once everyone has had a turn.";
     const raw = {};
-    for (const id of R.order) if (!this.player(id).left) raw[id] = handValue(R.hands[id]);
+    for (const id of R.order) { const q = this.player(id); if (!q.left && !q.waitNext) raw[id] = handValue(R.hands[id]); }
     const others = Object.entries(raw).filter(([id]) => id !== pid).map(([, v]) => v);
     const won = raw[pid] <= Math.min(...others);
     const final = { ...raw, [pid]: won ? 0 : s.settings.penalty };
@@ -421,7 +432,10 @@ export class Table extends DurableObject {
       case "join": {
         const name = String(m.name || "").trim().slice(0, 20);
         if (!name) return fail("Please enter your name.");
-        if (s.status !== "lobby") return fail("This game has already started.");
+        if (s.status !== "lobby") {
+          // after Start: say who you are, the host approves (new players join from the next deal)
+          return this.send(ws, { type: "needApproval", players: s.players.map((p) => ({ id: p.id, name: p.name, left: !!p.left })), highest: this.highest() });
+        }
         if (this.active().length >= MAX_PLAYERS) return fail("This table is full (8 players max).");
         if (this.active().some((p) => p.name.toLowerCase() === name.toLowerCase())) return fail("That name is taken at this table, try another.");
         const p = { id: newId(), token: crypto.randomUUID(), name, timeouts: 0, away: false, left: false };
@@ -440,6 +454,88 @@ export class Table extends DurableObject {
         this.send(ws, { type: "joined", playerId: p.id, token: p.token, code: s.code });
         this.broadcast(); // everyone sees them back online
         return;
+      }
+      case "request": {
+        if (s.status === "lobby") return fail("The game is open, just join.");
+        s.requests = (s.requests || []).filter((r) => r.id !== a.req);
+        let name, claim = null;
+        if (m.claim) {
+          const p = this.player(m.claim);
+          if (!p) return fail("Player not found.");
+          claim = p.id;
+          name = p.name;
+        } else {
+          name = String(m.name || "").trim().slice(0, 20);
+          if (!name) return fail("Please enter your name.");
+          if (this.active().some((p) => p.name.toLowerCase() === name.toLowerCase()))
+            return fail("That name is already at this table. If it's you, pick your name from the list.");
+          if (this.active().length >= MAX_PLAYERS) return fail("This table is full (8 players max).");
+        }
+        if (s.requests.length >= 10) return fail("Too many people are waiting, try again in a minute.");
+        const req = { id: newId(), claim, name, at: Date.now() };
+        s.requests.push(req);
+        ws.serializeAttachment({ req: req.id });
+        this.send(ws, { type: "waiting", name });
+        break;
+      }
+      case "approve": {
+        if (!me || me.id !== s.hostId) return fail("Only the host can do that.");
+        const req = (s.requests || []).find((r) => r.id === m.reqId);
+        if (!req) return fail("That request has gone.");
+        s.requests = s.requests.filter((r) => r.id !== req.id);
+        let p;
+        if (req.claim) {
+          p = this.player(req.claim);
+          if (!p) return fail("Player not found.");
+          if (p.left) {
+            if (this.active().length >= MAX_PLAYERS) return fail("This table is full (8 players max).");
+            p.left = false;
+            // their cards went back in the pile: they sit out until the next deal
+            if (s.round && s.round.order.includes(p.id)) p.waitNext = true;
+          }
+          p.timeouts = 0;
+          p.away = false;
+          p.token = crypto.randomUUID(); // the old phone loses the seat
+          for (const w of this.ctx.getWebSockets()) {
+            const x = w.deserializeAttachment() || {};
+            if (x.pid === p.id) { this.send(w, { type: "kicked" }); w.serializeAttachment({}); try { w.close(1000, "moved"); } catch {} }
+          }
+        } else {
+          if (this.active().length >= MAX_PLAYERS) return fail("This table is full (8 players max).");
+          const start = Math.max(0, Math.min(5000, Math.round(Number(m.start) || 0)));
+          p = { id: newId(), token: crypto.randomUUID(), name: req.name, timeouts: 0, away: false, left: false, start };
+          s.players.push(p);
+        }
+        for (const w of this.ctx.getWebSockets()) {
+          const x = w.deserializeAttachment() || {};
+          if (x.req === req.id) {
+            w.serializeAttachment({ pid: p.id });
+            this.seen.set(p.id, Date.now());
+            this.send(w, { type: "joined", playerId: p.id, token: p.token, code: s.code });
+          }
+        }
+        break;
+      }
+      case "deny": {
+        if (!me || me.id !== s.hostId) return fail("Only the host can do that.");
+        const req = (s.requests || []).find((r) => r.id === m.reqId);
+        s.requests = (s.requests || []).filter((r) => r.id !== m.reqId);
+        if (req) for (const w of this.ctx.getWebSockets()) {
+          const x = w.deserializeAttachment() || {};
+          if (x.req === req.id) { w.serializeAttachment({}); this.send(w, { type: "denied" }); }
+        }
+        break;
+      }
+      case "unstart": {
+        // undo an accidental Start while round 1 is still being played
+        if (!me || me.id !== s.hostId) return fail("Only the host can do that.");
+        if (s.status !== "playing" || s.results.length) return fail("A round has already finished.");
+        s.round = null;
+        s.status = "lobby";
+        s.dealer = -1;
+        s.nextRoundAt = null;
+        for (const p of s.players) delete p.waitNext;
+        break;
       }
       case "start": {
         if (!me || me.id !== s.hostId) return fail("Only the host can start.");
@@ -532,7 +628,15 @@ export class Table extends DurableObject {
   async webSocketClose(ws, code) {
     this.closing = ws;
     try { ws.close(code, "closing"); } catch {}
-    if (await this.load()) this.broadcast();
+    const s = await this.load();
+    if (s) {
+      const a = ws.deserializeAttachment() || {};
+      if (a.req && s.requests?.some((r) => r.id === a.req)) {
+        s.requests = s.requests.filter((r) => r.id !== a.req);
+        await this.save();
+      }
+      this.broadcast();
+    }
     this.closing = null;
   }
   async webSocketError() {

@@ -326,3 +326,11 @@ table.sg { border-collapse: separate; border-spacing: 0; width: 100%; font-varia
 .mode-card.online::after { content: ""; position: absolute; top: 0; bottom: 0; left: -60%; width: 40%; background: linear-gradient(100deg, transparent, rgba(255,255,255,0.25), transparent); transform: skewX(-20deg); animation: tb-shine 3.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .mode-card.online::after { display: none; } }
 .mode-card.offline { color: var(--ink); background: var(--soft); border: 1.5px solid var(--line); }
+
+/* recent games on the home page */
+.recent { width: 100%; text-align: left; margin-top: 4px; }
+.recent p { margin: 6px 0; }
+.recent .btn { width: 100%; margin-top: 6px; display: flex; justify-content: space-between; align-items: center; }
+.recent .btn small { opacity: .7; font-weight: 500; }
+#pick-list li button { min-width: 96px; }
+.start-row th, .start-row td { font-style: italic; opacity: .8; }

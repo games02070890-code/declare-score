@@ -197,7 +197,11 @@ export class Room extends DurableObject {
       case "join": {
         const name = String(msg.name || "").trim().slice(0, 20);
         if (!name) return fail("Please enter your name.");
-        if (state.status !== "lobby") return fail("This game has already started.");
+        const open = state.status === "lobby" || (state.status === "playing" && state.rounds.length === 0);
+        if (!open) {
+          // rounds have been played: the scanner says who they are, the host approves
+          return ws.send(JSON.stringify({ type: "needApproval", players: state.players.map((p) => ({ id: p.id, name: p.name, left: !!p.left })), highest: highestTotal(state) }));
+        }
         const limit = state.maxPlayers || 10;
         if (active(state).length >= limit)
           return fail(`This game is full (${limit} players max with ${state.packs === 1 ? "1 pack" : "2 packs"}).`);
@@ -231,6 +235,87 @@ export class Room extends DurableObject {
         this.track({ watch_screens: 1 });
         ws.send(JSON.stringify({ type: "state", state: publicState(state) }));
         return;
+      }
+      case "request": {
+        // asking to come back (claim = an existing player) or to join late as a new player
+        if (state.status === "lobby" || (state.status === "playing" && state.rounds.length === 0)) return fail("The game is open, just join.");
+        state.requests = (state.requests || []).filter((r) => r.id !== att.req);
+        let name, claim = null;
+        if (msg.claim) {
+          const p = state.players.find((x) => x.id === msg.claim);
+          if (!p) return fail("Player not found.");
+          claim = p.id;
+          name = p.name;
+        } else {
+          name = String(msg.name || "").trim().slice(0, 20);
+          if (!name) return fail("Please enter your name.");
+          if (active(state).some((p) => p.name.toLowerCase() === name.toLowerCase()))
+            return fail("That name is already in this game. If it's you, pick your name from the list.");
+          if (active(state).length >= (state.maxPlayers || 10)) return fail("This game is full.");
+        }
+        if (state.requests.length >= 10) return fail("Too many people are waiting, try again in a minute.");
+        const req = { id: newId(), claim, name, at: Date.now() };
+        state.requests.push(req);
+        ws.serializeAttachment({ req: req.id });
+        ws.send(JSON.stringify({ type: "waiting", name }));
+        break;
+      }
+      case "approve": {
+        if (!isHost) return fail("Only the host can do that.");
+        const req = (state.requests || []).find((r) => r.id === msg.reqId);
+        if (!req) return fail("That request has gone.");
+        state.requests = state.requests.filter((r) => r.id !== req.id);
+        let p;
+        if (req.claim) {
+          p = state.players.find((x) => x.id === req.claim);
+          if (!p) return fail("Player not found.");
+          if (p.left && active(state).length >= (state.maxPlayers || 10)) return fail("This game is full.");
+          p.left = false;
+          delete p.leftAfter;
+          p.token = newToken(); // the old phone loses the seat
+          for (const s of this.ctx.getWebSockets()) {
+            const a = s.deserializeAttachment() || {};
+            if (a.playerId === p.id) { try { s.send(JSON.stringify({ type: "kicked" })); s.close(1000, "moved"); } catch {} }
+          }
+        } else {
+          if (active(state).length >= (state.maxPlayers || 10)) return fail("This game is full.");
+          const start = Math.max(0, Math.min(5000, Math.round(Number(msg.start) || 0)));
+          p = { id: newId(), token: newToken(), name: req.name, start };
+          state.players.push(p);
+          this.track({ players_joined: 1 });
+        }
+        for (const s of this.ctx.getWebSockets()) {
+          const a = s.deserializeAttachment() || {};
+          if (a.req === req.id) {
+            s.serializeAttachment({ playerId: p.id });
+            s.send(JSON.stringify({ type: "joined", playerId: p.id, token: p.token, code: state.code }));
+          }
+        }
+        break;
+      }
+      case "deny": {
+        if (!isHost) return fail("Only the host can do that.");
+        const req = (state.requests || []).find((r) => r.id === msg.reqId);
+        state.requests = (state.requests || []).filter((r) => r.id !== msg.reqId);
+        if (req) for (const s of this.ctx.getWebSockets()) {
+          const a = s.deserializeAttachment() || {};
+          if (a.req === req.id) { s.serializeAttachment({}); s.send(JSON.stringify({ type: "denied" })); }
+        }
+        break;
+      }
+      case "unstart": {
+        // undo an accidental Start, only before any round is scored
+        if (!isHost) return fail("Only the host can do that.");
+        if (state.status !== "playing" || state.rounds.length) return fail("Rounds have already been scored.");
+        state.status = "lobby";
+        state.pending = {};
+        break;
+      }
+      case "tableLink": {
+        // lets a player's phone reconnect a lost table screen
+        if (!state.tableToken) return fail("This game has no table screen.");
+        if (!me || (state.hostId !== me.id && state.hostId !== "table")) return fail("Only the host can do that.");
+        return ws.send(JSON.stringify({ type: "tableLink", token: state.tableToken }));
       }
       case "start": {
         if (!isHost) return fail("Only the host can do that.");
@@ -329,6 +414,16 @@ export class Room extends DurableObject {
     try {
       ws.close(code, "closing");
     } catch {}
+    // someone waiting for approval went away: drop their request
+    const a = ws.deserializeAttachment() || {};
+    if (a.req) {
+      const state = await this.load();
+      if (state?.requests?.some((r) => r.id === a.req)) {
+        state.requests = state.requests.filter((r) => r.id !== a.req);
+        await this.save();
+        this.broadcast();
+      }
+    }
   }
 
   broadcast() {
@@ -341,6 +436,14 @@ export class Room extends DurableObject {
       } catch {}
     }
   }
+}
+
+function highestTotal(state) {
+  const t = {};
+  for (const p of active(state)) t[p.id] = p.start || 0;
+  for (const r of state.rounds) for (const [id, v] of Object.entries(r.final)) if (id in t) t[id] += v;
+  const vals = Object.values(t);
+  return vals.length ? Math.max(...vals) : 0;
 }
 
 function active(state) {
@@ -408,14 +511,14 @@ function buildRound(state, points, declarer, counts = {}) {
 function publicState(state) {
   const totals = {};
   const all = {};
-  for (const p of state.players) all[p.id] = 0;
+  for (const p of state.players) all[p.id] = p.start || 0;
   for (const r of state.rounds) {
     for (const [id, v] of Object.entries(r.final)) if (id in all) all[id] += v;
   }
   for (const p of active(state)) totals[p.id] = all[p.id];
   const leftPlayers = state.players
     .filter((p) => p.left)
-    .map((p) => ({ id: p.id, name: p.name, total: all[p.id], rounds: p.leftAfter || 0 }));
+    .map((p) => ({ id: p.id, name: p.name, total: all[p.id], rounds: p.leftAfter || 0, start: p.start || 0 }));
   return {
     code: state.code,
     name: state.name,
@@ -426,7 +529,9 @@ function publicState(state) {
     packs: state.packs || 2,
     maxPlayers: state.maxPlayers || 10,
     hasTable: !!state.tableToken,
-    players: active(state).map((p) => ({ id: p.id, name: p.name })),
+    players: active(state).map((p) => ({ id: p.id, name: p.name, start: p.start || 0 })),
+    requests: (state.requests || []).map((r) => ({ id: r.id, name: r.name, claim: r.claim })),
+    highest: highestTotal(state),
     rounds: state.rounds,
     pending: state.pending || {},
     totals,

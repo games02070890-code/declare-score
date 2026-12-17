@@ -268,7 +268,9 @@ export class Table extends DurableObject {
     R.pending = cards;
     R.phase = "pick";
     // house rule: throwing the same rank as an open card means you don't have to pick
-    R.matched = (k.kind === "single" || k.kind === "set") && R.open.some((c) => c.r === cards[0].r);
+    // only when the open cards are a single card or a set of one rank, never a sequence
+    const openSameRank = R.open.length > 0 && R.open.every((c) => c.r === R.open[0].r);
+    R.matched = (k.kind === "single" || k.kind === "set") && openSameRank && R.open[0].r === cards[0].r;
     R.lastAction = { pid, text: `${this.player(pid).name} discarded ${cards.map(cardText).join(" ")}` };
     // a match ends the turn straight away, no pick
     if (R.matched) {

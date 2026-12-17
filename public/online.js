@@ -426,7 +426,8 @@ function updateSelectionUI() {
     return;
   }
   const k = classifyDiscard(cards);
-  const match = k.ok && (k.kind === "single" || k.kind === "set") && R.open.some((c) => c.r === cards[0].r);
+  const openSameRank = R.open.length > 0 && R.open.every((c) => c.r === R.open[0].r);
+  const match = k.ok && (k.kind === "single" || k.kind === "set") && openSameRank && R.open[0].r === cards[0].r;
   hint.textContent = k.ok ? `Selected: ${cards.map(cardText).join(" ")} · ${k.label} ✓${match ? " · matches the open card, turn ends with no pick" : ""}` : k.reason;
   hint.classList.toggle("bad", !k.ok);
   btn.textContent = `Discard ${cards.length}`;

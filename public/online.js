@@ -135,7 +135,6 @@ function connect(code) {
     else ws.send(JSON.stringify({ type: "peek" }));
   };
   ws.onmessage = (e) => {
-    lastHeard = Date.now();
     const m = JSON.parse(e.data);
     if (m.type === "joined") {
       session = { code: m.code, playerId: m.playerId, token: m.token };
@@ -184,23 +183,10 @@ function connect(code) {
     setTimeout(() => connect(session?.code || S?.code || joinCode), 500 * retry);
   };
 }
-// a connection can look open after the phone sleeps but be dead: reconnect if the server goes quiet
-let lastHeard = Date.now();
-// only for a game this page is actually showing: never while on the "New online game" screen,
-// where an older saved game must not take over
-const inGame = () => !!ws && !!(S || mode === "play");
-const reconnectNow = () => { lastHeard = Date.now(); connect(S?.code || session?.code); };
-setInterval(() => {
-  if (ws && ws.readyState === 1) ws.send('{"type":"ping"}');
-  if (inGame() && document.visibilityState === "visible" && Date.now() - lastHeard > 15000) reconnectNow();
-}, 5000);
-const wakeUp = () => {
-  if (document.visibilityState !== "visible" || !inGame()) return;
-  if (ws.readyState > 1 || Date.now() - lastHeard > 8000) reconnectNow();
-};
-document.addEventListener("visibilitychange", wakeUp);
-window.addEventListener("pageshow", wakeUp);
-window.addEventListener("online", () => { if (inGame()) reconnectNow(); });
+setInterval(() => { if (ws && ws.readyState === 1) ws.send('{"type":"ping"}'); }, 5000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && (session || S) && (!ws || ws.readyState > 1)) connect(session?.code || S.code);
+});
 const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); else toast("Not connected, trying again…"); };
 
 function goHome() {

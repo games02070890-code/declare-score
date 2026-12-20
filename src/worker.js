@@ -158,9 +158,10 @@ export class Room extends DurableObject {
         return json({ error: "No photo received." }, 400);
       if (body.image.length > 2_500_000) return json({ error: "Photo too large." }, 413);
       try {
+        const t0 = Date.now();
         const cards = await readCards(this.env, body.image, state.packs || 1);
         this.track({ photo_scans: 1 });
-        return json({ cards });
+        return json({ cards, ms: Date.now() - t0 });
       } catch (e) {
         return json({ error: "Could not read the cards. Try again or add them by hand." }, 502);
       }
@@ -550,24 +551,28 @@ Ranks: A 2 3 4 5 6 7 8 9 10 J Q K. Suits: S spades, H hearts, D diamonds, C club
 Only list cards whose face you can actually see. Ignore card backs, the table and anything else. Do not guess hidden cards.
 Reply with JSON only, exactly in this form: {"count": 3, "cards": ["7S", "10H", "QD"]}`;
 
-const VISION_MODELS = ["@cf/qwen/qwen3.8-27b", "@cf/meta/llama-4-scout-17b-16e-instruct"];
+// fastest first: Qwen with thinking switched off answers in one short pass.
+// Only if that finds nothing do we let it think (slower), then try the older model.
+const VISION_TRIES = [
+  { model: "@cf/qwen/qwen3.8-27b", extra: { chat_template_kwargs: { enable_thinking: false } }, max_tokens: 200 },
+  { model: "@cf/qwen/qwen3.8-27b", extra: { reasoning_effort: "low" }, max_tokens: 1500 },
+  { model: "@cf/meta/llama-4-scout-17b-16e-instruct", extra: {}, max_tokens: 300 },
+];
 
 async function readCards(env, dataUrl, packs = 1) {
-  // try the stronger model first, fall back to the older one if it fails or finds nothing
-  for (const model of VISION_MODELS) {
+  for (const t of VISION_TRIES) {
     try {
-      const opts = {
+      const result = await env.AI.run(t.model, {
         messages: [{ role: "user", content: [{ type: "text", text: CARD_PROMPT }, { type: "image_url", image_url: { url: dataUrl } }] }],
-        max_tokens: model.includes("qwen") ? 1500 : 300,
+        max_tokens: t.max_tokens,
         temperature: 0,
-      };
-      if (model.includes("qwen")) opts.reasoning_effort = "low";
-      const result = await env.AI.run(model, opts);
+        ...t.extra,
+      });
       const answer = result?.choices?.[0]?.message?.content ?? result?.response ?? result;
       const cards = parseCards(answer, packs);
       if (cards.length) return cards;
     } catch (e) {
-      console.log("card reader failed", model, String(e));
+      console.log("card reader failed", t.model, String(e));
     }
   }
   return [];

@@ -198,6 +198,7 @@ export class Room extends DurableObject {
       case "join": {
         const name = String(msg.name || "").trim().slice(0, 20);
         if (!name) return fail("Please enter your name.");
+        if (state.status === "finished") return fail("This game has finished. Ask the host for the new game's code.");
         const open = state.status === "lobby" || (state.status === "playing" && state.rounds.length === 0);
         if (!open) {
           // rounds have been played: the scanner says who they are, the host approves
@@ -239,6 +240,7 @@ export class Room extends DurableObject {
       }
       case "request": {
         // asking to come back (claim = an existing player) or to join late as a new player
+        if (state.status === "finished") return fail("This game has finished. Ask the host for the new game's code.");
         if (state.status === "lobby" || (state.status === "playing" && state.rounds.length === 0)) return fail("The game is open, just join.");
         state.requests = (state.requests || []).filter((r) => r.id !== att.req);
         let name, claim = null;
@@ -263,6 +265,7 @@ export class Room extends DurableObject {
       }
       case "approve": {
         if (!isHost) return fail("Only the host can do that.");
+        if (state.status === "finished") return fail("This game has finished.");
         const req = (state.requests || []).find((r) => r.id === msg.reqId);
         if (!req) return fail("That request has gone.");
         state.requests = state.requests.filter((r) => r.id !== req.id);
@@ -368,7 +371,15 @@ export class Room extends DurableObject {
         const isNew = index === state.rounds.length;
         state.rounds[index] = round;
         state.pending = {};
-        if (state.rounds.length >= state.totalRounds) state.status = "finished";
+        if (state.rounds.length >= state.totalRounds) {
+          state.status = "finished";
+          // anyone still waiting to get in is told the game is over
+          for (const s of this.ctx.getWebSockets()) {
+            const x = s.deserializeAttachment() || {};
+            if (x.req) { s.serializeAttachment({}); s.send(JSON.stringify({ type: "error", error: "This game has finished. Ask the host for the new game's code." })); }
+          }
+          state.requests = [];
+        }
         if (isNew) this.track(state.status === "finished" ? { rounds_saved: 1, games_finished: 1 } : { rounds_saved: 1 });
         break;
       }

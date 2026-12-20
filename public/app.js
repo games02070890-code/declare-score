@@ -150,7 +150,29 @@
   $("join-code").addEventListener("input", (e) => {
     e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
   });
+  // join button: show it's working, and keep any failure on screen
+  let joinTimer = null;
+  function joinBusy(on) {
+    const b = $("btn-join");
+    b.disabled = on;
+    b.textContent = on ? "Connecting…" : "Join";
+    clearTimeout(joinTimer);
+    if (on) {
+      $("join-msg").classList.add("hidden");
+      joinTimer = setTimeout(() => joinFailed("Couldn't reach the game. Check your internet and tap Join again."), 12000);
+    }
+  }
+  function joinFailed(text) {
+    if (pendingJoin && ws) { ws.onclose = null; try { ws.close(); } catch {} ws = null; }
+    pendingJoin = null;
+    joinBusy(false);
+    $("pick").classList.add("hidden");
+    $("join-msg").textContent = text;
+    $("join-msg").classList.remove("hidden");
+  }
+
   $("btn-join").addEventListener("click", () => {
+    if ($("btn-join").disabled) return;
     const code = $("join-code").value.trim().toUpperCase();
     const name = $("join-name").value.trim();
     if (code.length === 6) { location.href = `/online?join=${code}`; return; } // online games have 6-character codes
@@ -160,6 +182,7 @@
     session = null;
     store(STORE, null);
     pendingJoin = { code, name };
+    joinBusy(true);
     connect(code);
   });
 
@@ -240,6 +263,8 @@
         session = { code: msg.code, playerId: msg.playerId, token: msg.token };
         store(STORE, session);
         pendingJoin = null;
+        joinBusy(false);
+        $("join-msg").classList.add("hidden");
         $("pick").classList.add("hidden");
       } else if (msg.type === "state") {
         state = msg.state;
@@ -252,19 +277,18 @@
         $("pick-wait").classList.remove("hidden");
         $("pick-wait-text").textContent = `${msg.name}, the host has been asked to let you in. Keep this page open.`;
       } else if (msg.type === "denied") {
-        $("pick").classList.add("hidden");
-        pendingJoin = null;
-        toast("The host didn't let you in");
-        if (ws) { ws.onclose = null; ws.close(); ws = null; }
         show("join");
+        joinFailed("The host didn't let you in.");
       } else if (msg.type === "tableLink") {
         const url = `${location.origin}/?screen=${state.code}#${msg.token}`;
         $("sheet-table-qr").innerHTML = qrSvg(url, 4);
         $("sheet-table-qr").classList.remove("hidden");
         $("btn-table-link").classList.add("hidden");
       } else if (msg.type === "error") {
-        toast(msg.error);
-        if (pendingJoin) { pendingJoin = null; ws.onclose = null; ws.close(); ws = null; }
+        // e.g. name taken while choosing: stay on the sheet and try again
+        if (pendingJoin && pendingJoin.asked && $("pick-wait").classList.contains("hidden")) toast(msg.error);
+        else if (pendingJoin) joinFailed(msg.error);
+        else toast(msg.error);
       } else if (msg.type === "kicked") {
         const wasPlayer = session && session.playerId ? session.code : null;
         toast(session?.table ? "This screen was disconnected from the game" : "You are no longer in this game");
@@ -279,9 +303,7 @@
 
     ws.onclose = (ev) => {
       if (pendingJoin) {
-        toast(pendingJoin.asked ? "Connection lost. Scan the code again." : "Game not found. Check the code.");
-        pendingJoin = null;
-        $("pick").classList.add("hidden");
+        joinFailed(pendingJoin.asked ? "Connection lost. Check your internet and tap Join again." : "Couldn't reach the game. Check the code and your internet, then tap Join again.");
         return;
       }
       if (!session) return;
@@ -319,6 +341,9 @@
   function showPick(msg) {
     if (!pendingJoin) return;
     pendingJoin.asked = true;
+    joinBusy(false);
+    // close the keyboard so it can't hide the sheet
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     $("pick-choose").classList.remove("hidden");
     $("pick-wait").classList.add("hidden");
     $("pick-name").value = pendingJoin.name || "";
@@ -345,6 +370,7 @@
   $("btn-pick-cancel").addEventListener("click", () => {
     $("pick").classList.add("hidden");
     pendingJoin = null;
+    joinBusy(false);
     if (ws) { ws.onclose = null; ws.close(); ws = null; }
   });
 

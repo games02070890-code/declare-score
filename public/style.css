@@ -334,3 +334,5 @@ table.sg { border-collapse: separate; border-spacing: 0; width: 100%; font-varia
 .recent .btn small { opacity: .7; font-weight: 500; }
 #pick-list li button { min-width: 96px; }
 .start-row th, .start-row td { font-style: italic; opacity: .8; }
+
+.join-msg { margin: 4px 0 0; padding: 10px 12px; border-radius: 12px; background: rgba(220, 60, 60, .14); color: inherit; font-size: 15px; line-height: 1.4; }

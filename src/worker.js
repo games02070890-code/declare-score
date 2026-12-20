@@ -551,28 +551,24 @@ Ranks: A 2 3 4 5 6 7 8 9 10 J Q K. Suits: S spades, H hearts, D diamonds, C club
 Only list cards whose face you can actually see. Ignore card backs, the table and anything else. Do not guess hidden cards.
 Reply with JSON only, exactly in this form: {"count": 3, "cards": ["7S", "10H", "QD"]}`;
 
-// fastest first: Qwen with thinking switched off answers in one short pass.
-// Only if that finds nothing do we let it think (slower), then try the older model.
-const VISION_TRIES = [
-  { model: "@cf/qwen/qwen3.8-27b", extra: { chat_template_kwargs: { enable_thinking: false } }, max_tokens: 200 },
-  { model: "@cf/qwen/qwen3.8-27b", extra: { reasoning_effort: "low" }, max_tokens: 1500 },
-  { model: "@cf/meta/llama-4-scout-17b-16e-instruct", extra: {}, max_tokens: 300 },
-];
+const VISION_MODELS = ["@cf/qwen/qwen3.8-27b", "@cf/meta/llama-4-scout-17b-16e-instruct"];
 
 async function readCards(env, dataUrl, packs = 1) {
-  for (const t of VISION_TRIES) {
+  // try the stronger model first, fall back to the older one if it fails or finds nothing
+  for (const model of VISION_MODELS) {
     try {
-      const result = await env.AI.run(t.model, {
+      const opts = {
         messages: [{ role: "user", content: [{ type: "text", text: CARD_PROMPT }, { type: "image_url", image_url: { url: dataUrl } }] }],
-        max_tokens: t.max_tokens,
+        max_tokens: model.includes("qwen") ? 1500 : 300,
         temperature: 0,
-        ...t.extra,
-      });
+      };
+      if (model.includes("qwen")) opts.reasoning_effort = "low";
+      const result = await env.AI.run(model, opts);
       const answer = result?.choices?.[0]?.message?.content ?? result?.response ?? result;
       const cards = parseCards(answer, packs);
       if (cards.length) return cards;
     } catch (e) {
-      console.log("card reader failed", t.model, String(e));
+      console.log("card reader failed", model, String(e));
     }
   }
   return [];

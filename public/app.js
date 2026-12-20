@@ -688,7 +688,7 @@
     st.textContent = "Reading your cards…";
     st.classList.remove("hidden");
     try {
-      const image = await shrink(file, 1280);
+      const image = await shrink(file, 1600);
       const res = await fetch(`/api/room/${session.code}/scan`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -717,7 +717,7 @@
         c.height = Math.round(img.height * k);
         c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
         URL.revokeObjectURL(img.src);
-        resolve(c.toDataURL("image/jpeg", 0.75));
+        resolve(c.toDataURL("image/jpeg", 0.8));
       };
       img.onerror = () => reject(new Error("Could not open the photo"));
       img.src = URL.createObjectURL(file);

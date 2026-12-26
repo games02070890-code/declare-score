@@ -370,6 +370,11 @@ export class Table extends DurableObject {
       p.timeouts = (p.timeouts || 0) + 1;
       if (p.timeouts >= AWAY_AFTER) p.away = true;
     }
+    // no cards left (matched them all away): 0 points is always lowest, so declare for them
+    if (R.phase === "discard" && !R.hands[pid].length) {
+      if (this.doDeclare(pid)) this.nextTurn(); // too early to declare: just pass
+      return;
+    }
     if (R.phase === "discard") {
       const hand = R.hands[pid];
       const top = hand.reduce((a, c) => (c.r > a.r ? c : a), hand[0]);

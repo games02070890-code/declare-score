@@ -72,9 +72,8 @@ input, select {
 .pill { background: rgba(255,255,255,.15); color: #fff; border: 0; border-radius: 999px; padding: 7px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 .legend { display: flex; gap: 12px; justify-content: center; font-size: 11px; opacity: 0.85; padding: 2px 0; }
 .legend span { display: flex; align-items: center; gap: 4px; } .legend .d { width: 8px; height: 8px; }
-.opps { display: flex; gap: 8px; padding: 6px 12px; overflow-x: auto; scrollbar-width: none; }
-.opps::-webkit-scrollbar { display: none; }
-.opp { flex: 1 0 78px; max-width: 120px; background: rgba(0,0,0,.22); border-radius: 12px; padding: 8px 4px 6px; text-align: center; border: 2px solid transparent; position: relative; }
+.opps { --cols: 4; --gap: 8px; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap); padding: 6px 12px; }
+.opp { flex: 0 0 calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols)); min-width: 0; max-width: 130px; background: rgba(0,0,0,.22); border-radius: 12px; padding: 8px 4px 6px; text-align: center; border: 2px solid transparent; position: relative; }
 .opp.turn { border-color: var(--y); }
 .opp.left { opacity: 0.4; }
 .opp .ring { width: 44px; height: 44px; margin: 0 auto 3px; position: relative; }
@@ -83,7 +82,7 @@ input, select {
 .opp .net { position: absolute; top: 5px; right: 5px; width: 16px; height: 16px; border-radius: 50%; font-size: 10px; font-weight: 900; display: flex; align-items: center; justify-content: center; border: 1.5px solid rgba(0,0,0,.35); }
 .net.on { background: var(--green); } .net.weak { background: var(--amber); } .net.off { background: var(--red); }
 .opp .nm { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
-.opp .meta { font-size: 11px; opacity: 0.8; }
+.opp .meta { font-size: 11px; opacity: 0.8; } .opp .meta span { white-space: nowrap; }
 .opp .st { font-size: 11px; font-weight: 800; color: var(--y); min-height: 14px; }
 .opp .st.bad { color: #ff8a80; } .opp .st.warn { color: #f5c26b; }
 
@@ -116,7 +115,7 @@ input, select {
 .tbar .fill.low { background: #ff5a4e; }
 .mytimer b { font-size: 15px; min-width: 30px; } .mytimer b.low { color: #ff8a80; }
 .hand { display: flex; justify-content: center; padding: 18px 4px 4px; min-height: 104px; }
-.hand .card { margin-left: -12px; cursor: pointer; } .hand .card:first-child { margin-left: 0; }
+.hand .card { margin-left: -12px; cursor: pointer; } .hand .card:first-child { margin-left: 0 !important; }
 .hand.many .card { margin-left: -22px; }
 .hand .card.sel { transform: translateY(-16px); box-shadow: 0 0 0 3px var(--y), 0 6px 14px rgba(0,0,0,.4); }
 .hand.locked .card { cursor: default; }
@@ -176,10 +175,9 @@ table.sg { border-collapse: separate; border-spacing: 0; width: 100%; font-varia
   .card { width: 50px; height: 72px; font-size: 20px; } .card svg { height: 50px; }
   .hand .card { margin-left: -16px; }
 }
-@media (min-width: 700px) {
+@media (min-width: 600px) {
   .card { width: 70px; height: 98px; font-size: 28px; } .card svg { height: 70px; }
   .hand .card { margin-left: -8px; }
-  .opps { justify-content: center; } .opp { max-width: 130px; }
   .me { max-width: 760px; margin: 0 auto; width: 100%; }
 }
 
@@ -196,3 +194,103 @@ table.sg { border-collapse: separate; border-spacing: 0; width: 100%; font-varia
 @media (prefers-reduced-motion: reduce) { .hand .card.new { animation: none; } }
 .sg .start-row th, .sg .start-row td { font-style: italic; opacity: .85; }
 .sg .start-row small.joined { display: block; font-size: 11px; font-style: normal; opacity: .75; }
+
+/* ---------- table fit: many players, foldables, big phones, landscape ---------- */
+/* 5 to 7 opponents: compact tiles in two rows (3+2, 3+3, 4+3) */
+.opps.crowd { --cols: 3; --gap: 6px; }
+.opps.crowd.n7 { --cols: 4; }
+.opps.crowd .opp { max-width: none; display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 6px; align-items: center; align-content: center; text-align: left; padding: 6px 5px; min-height: 56px; }
+.opps.crowd .ring { width: 34px; height: 34px; margin: 0; grid-row: 1 / span 2; }
+.opps.crowd .ring .av { inset: 4px; font-size: 13px; }
+.opps.crowd .nm { font-size: 12.5px; padding: 0; align-self: end; }
+.opps.crowd .meta { line-height: 1.25; align-self: start; } .opps.crowd .meta span { display: block; }
+.opps.crowd .net { top: auto; bottom: 4px; left: 28px; right: auto; width: 14px; height: 14px; font-size: 9px; z-index: 1; }
+/* the countdown sits on the avatar, other states replace the points line */
+.opps.crowd .st { min-height: 0; }
+.opps.crowd .st:empty { display: none; }
+.opps.crowd .st[data-countdown] { position: absolute; left: 5px; top: 50%; transform: translateY(-50%); width: 34px; height: 26px; display: flex; align-items: center; justify-content: center; color: #14532f; font-size: 11px; }
+.opps.crowd .turn .av { color: transparent; }
+.opps.crowd .st.bad, .opps.crowd .st.warn { grid-column: 2; font-size: 10.5px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.opps.crowd .opp:has(.st.bad) .meta span:last-child, .opps.crowd .opp:has(.st.warn) .meta span:last-child { display: none; }
+
+/* small phones: 4 across is too narrow */
+@media (max-width: 359px) { .opps.crowd.n7 { --cols: 3; } }
+
+/* Pro Max and other large phones: use the extra width for the hand */
+@media (min-width: 420px) and (max-width: 599px) { .hand .card { margin-left: -7px; } }
+@media (min-width: 420px) and (max-width: 599px) and (min-height: 800px) {
+  .card { width: 64px; height: 90px; font-size: 26px; } .card svg { height: 64px; } .card.face svg { height: 60px; }
+  .hand .card { margin-left: -11px; }
+}
+
+/* short screens: folded iPhone Duo, small phones with browser bars */
+@media (max-height: 680px) {
+  .legend { display: none; }
+  .top { padding-top: 6px; }
+  .opps { padding-top: 4px; padding-bottom: 2px; }
+  .felt-mid { gap: 7px; padding: 3px 12px; }
+  .msg { padding: 6px 12px; font-size: 13px; } .msg .sub { font-size: 11px; margin-top: 1px; }
+  .hand { padding-top: 17px; min-height: 0; }
+  .hint-y { margin: 0 0 2px; } .tot { padding-bottom: 5px; }
+  .me { padding-top: 5px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .acts .btn { padding-top: 11px; padding-bottom: 11px; }
+}
+
+/* unfolded, tablets: everyone in one row again */
+@media (min-width: 600px) {
+  .opps.crowd, .opps.crowd.n7 { --cols: 7; --gap: 7px; }
+  .opps.crowd .opp { display: block; text-align: center; padding: 8px 4px 6px; max-width: 130px; }
+  .opps.crowd .ring { width: 44px; height: 44px; margin: 0 auto 3px; }
+  .opps.crowd .net { top: 5px; right: 5px; bottom: auto; left: auto; }
+  .opps.crowd .st[data-countdown] { position: static; transform: none; width: auto; height: auto; color: var(--y); }
+  .opps.crowd .turn .av { color: inherit; }
+  .opps.crowd .st:empty { display: block; min-height: 14px; }
+  .hand .card { margin-left: -4px; }
+}
+
+/* wide and not tall (unfolded sideways, phone sideways): table on the left, my hand on the right */
+@media (min-width: 600px) and (max-height: 700px) and (orientation: landscape) {
+  #s-table { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  #s-table.hidden { display: none; }
+  #s-table .top { grid-column: 1 / -1; }
+  #s-table .legend { display: none; }
+  #s-table .opps { grid-column: 1; grid-row: 2; --cols: 4; align-content: start; }
+  #s-table .felt-mid { grid-column: 1; grid-row: 3; }
+  #s-table .me { grid-column: 2; grid-row: 2 / span 2; display: flex; flex-direction: column; justify-content: center; border-radius: 20px 0 0 0; }
+  #s-table .hand .card { width: 58px; height: 82px; font-size: 24px; margin-left: -8px; } #s-table .hand .card:first-child { margin-left: 0; }
+  #s-table .hand .card svg { height: 58px; } #s-table .hand .card.face svg { height: 54px; }
+}
+/* phone sideways */
+@media (max-height: 480px) and (orientation: landscape) {
+  #s-table .opps { --cols: 4; --gap: 5px; padding-top: 0; }
+  #s-table .opps .opp { padding: 4px; } #s-table .opps .ring { display: none; }
+  #s-table .opps .st { min-height: 0; font-size: 10px; } #s-table .opps .st:empty { display: none; }
+  #s-table .opps .meta span { display: inline; } #s-table .opps .meta { font-size: 10px; }
+  #s-table .opps .net { width: 9px; height: 9px; font-size: 0; top: 4px; right: 4px; }
+  #s-table .piles .card { width: 48px; height: 68px; font-size: 20px; } #s-table .piles .open { min-height: 68px; }
+  #s-table .piles .card svg { height: 44px; }
+  #s-table .hand .card { margin-left: -14px; }
+}
+/* very short upright screens: piles and message side by side, slightly smaller cards */
+@media (max-height: 610px) and (max-width: 599px) {
+  #s-table .felt-mid { flex-direction: row; gap: 10px; }
+  #s-table .piles { gap: 10px; flex: none; } #s-table .pile { font-size: 11px; gap: 3px; } #s-table .pile > span { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #s-table .piles .card { width: 48px; height: 68px; font-size: 20px; } #s-table .piles .open { min-height: 68px; } #s-table .piles .card svg { height: 44px; margin-top: 10px; }
+  #s-table .open .card { margin-left: -32px; } #s-table .open .card:first-child { margin-left: 0; }
+  #s-table .msg { flex: 1; min-width: 0; padding: 6px 9px; font-size: 12px; } #s-table .msg .sub { font-size: 10.5px; line-height: 1.25; }
+  #s-table .hand .card { width: 50px; height: 72px; font-size: 20px; } #s-table .hand .card svg { height: 48px; } #s-table .hand .card.face svg { height: 44px; }
+  #s-table .mytimer { min-height: 18px; }
+}
+.opp .meta span + span::before { content: "· "; }
+.opps.crowd .meta span + span::before { content: none; }
+/* 8 players on a phone: the name gets the full width of the tile */
+@media (max-width: 599px) {
+  .opps.crowd.n7 .opp { grid-template-columns: 28px minmax(0, 1fr); column-gap: 5px; row-gap: 2px; padding: 4px 5px; }
+  .opps.crowd.n7 .nm { grid-column: 1 / -1; grid-row: 1; text-align: center; font-size: 12px; }
+  .opps.crowd.n7 .ring { grid-row: 2 / span 2; grid-column: 1; width: 28px; height: 28px; } .opps.crowd.n7 .ring .av { inset: 3px; font-size: 12px; }
+  .opps.crowd.n7 .meta { grid-row: 2; grid-column: 2; font-size: 10.5px; line-height: 1.2; }
+  .opps.crowd.n7 .net { left: 23px; bottom: 2px; width: 12px; height: 12px; font-size: 8px; border-width: 1px; }
+  .opps.crowd.n7 .st[data-countdown] { left: 5px; top: auto; bottom: 4px; transform: none; width: 28px; height: 28px; font-size: 10px; }
+}
+@media (max-width: 345px) { .top b { font-size: 15px; } .top small { font-size: 11px; } .pill { padding: 6px 9px; font-size: 12px; } }
+@media (max-width: 345px) and (max-height: 610px) { #s-table .msg .sub { display: none; } #s-table .open .card { margin-left: -38px; } }

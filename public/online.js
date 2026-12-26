@@ -341,6 +341,8 @@ function renderTable() {
   const order = R.order.filter((id) => id !== S.me);
   const myIdx = R.order.indexOf(S.me);
   if (myIdx >= 0) { order.length = 0; for (let i = 1; i < R.order.length; i++) order.push(R.order[(myIdx + i) % R.order.length]); }
+  // up to 4 opponents: one row of tall tiles. 5 to 7: compact tiles, everyone visible without scrolling
+  $("t-opps").className = `opps ${order.length > 4 ? "crowd" : ""} n${order.length}`;
   $("t-opps").innerHTML = order.map((id) => {
     const p = P(id);
     const turn = id === R.turnPid;
@@ -354,7 +356,7 @@ function renderTable() {
     else st = `<div class="st"></div>`;
     return `<div class="opp ${turn ? "turn" : ""} ${p.left ? "left" : ""}" data-pid="${id}"><span class="net ${p.left ? "off" : p.net}">${p.left ? "✕" : netIcon}</span>
       <div class="ring">${ring(0)}<div class="av">${esc(p.name[0].toUpperCase())}</div></div>
-      <div class="nm">${esc(p.name)}</div><div class="meta">${p.cards} cards · ${p.total} pts</div>${st}</div>`;
+      <div class="nm">${esc(p.name)}</div><div class="meta"><span>${p.cards} card${p.cards === 1 ? "" : "s"}</span> <span>${p.total} pts</span></div>${st}</div>`;
   }).join("");
 
   // piles
@@ -371,6 +373,8 @@ function renderTable() {
   const sittingOut = !R.order.includes(S.me) || me()?.waitNext;
   if (sittingOut) {
     msg = `<b>You're in!</b> You'll get cards at the next deal.<span class="sub">${esc(turnName)} is playing now.</span>`;
+  } else if (myTurn && R.phase === "discard" && !R.hand.length) {
+    msg = `<b>You have no cards left!</b> ${declOpen ? `Tap Declare to win the round.<span class="sub">If time runs out, the app declares for you.</span>` : "Your turn will pass."}`;
   } else if (myTurn && R.phase === "discard") {
     msg = `<b>Your turn.</b> Step 1: tap cards to discard. Step 2: take a card from the deck or ${R.openFrom ? esc(nameOf(R.openFrom)) + "'s discard" : "the open card"}.
       <span class="sub">${declOpen ? "You can declare now instead of discarding. " : ""}Throw the same rank as the open card and your turn ends with no pick. If time runs out, your highest card is discarded and you draw from the deck.</span>`;
@@ -421,7 +425,7 @@ function updateSelectionUI() {
     return;
   }
   if (!cards.length) {
-    hint.textContent = "Tap one or more cards to discard";
+    hint.textContent = R.hand.length ? "Tap one or more cards to discard" : "";
     hint.classList.remove("bad");
     btn.textContent = "Discard";
     btn.disabled = true;

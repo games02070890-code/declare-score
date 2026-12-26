@@ -284,7 +284,7 @@ export class Room extends DurableObject {
         } else {
           if (active(state).length >= (state.maxPlayers || 10)) return fail("This game is full.");
           const start = Math.max(0, Math.min(5000, Math.round(Number(msg.start) || 0)));
-          p = { id: newId(), token: newToken(), name: req.name, start };
+          p = { id: newId(), token: newToken(), name: req.name, start, joinedRound: state.rounds.length + 1 };
           state.players.push(p);
           this.track({ players_joined: 1 });
         }
@@ -395,6 +395,9 @@ export class Room extends DurableObject {
       }
       case "rematch": {
         if (!isHost) return fail("Only the host can do that.");
+        // a fresh game: everyone back to 0, late starting scores don't carry over
+        for (const p of state.players) { delete p.start; delete p.joinedRound; }
+        state.requests = [];
         state.rounds = [];
         state.pending = {};
         state.status = "playing";
@@ -530,7 +533,7 @@ function publicState(state) {
   for (const p of active(state)) totals[p.id] = all[p.id];
   const leftPlayers = state.players
     .filter((p) => p.left)
-    .map((p) => ({ id: p.id, name: p.name, total: all[p.id], rounds: p.leftAfter || 0, start: p.start || 0 }));
+    .map((p) => ({ id: p.id, name: p.name, total: all[p.id], rounds: p.leftAfter || 0, start: p.start || 0, joinedRound: p.joinedRound || 0 }));
   return {
     code: state.code,
     name: state.name,
@@ -541,7 +544,7 @@ function publicState(state) {
     packs: state.packs || 2,
     maxPlayers: state.maxPlayers || 10,
     hasTable: !!state.tableToken,
-    players: active(state).map((p) => ({ id: p.id, name: p.name, start: p.start || 0 })),
+    players: active(state).map((p) => ({ id: p.id, name: p.name, start: p.start || 0, joinedRound: p.joinedRound || 0 })),
     requests: (state.requests || []).map((r) => ({ id: r.id, name: r.name, claim: r.claim })),
     highest: highestTotal(state),
     rounds: state.rounds,

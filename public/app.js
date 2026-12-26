@@ -591,7 +591,7 @@
     const ps = [...state.players, ...lefts];
     const totalOf = (p) => (p.id in state.totals ? state.totals[p.id] : p.total);
     let html = `<table><thead><tr><th>#</th>${ps.map((p) => `<th class="${p.rounds !== undefined ? "gone" : ""}">${esc(p.name)}</th>`).join("")}</tr></thead><tbody>`;
-    if (ps.some((p) => p.start)) html += `<tr class="start-row"><td>Start</td>${ps.map((p) => `<td>${p.start || ""}</td>`).join("")}</tr>`;
+    if (ps.some((p) => p.joinedRound)) html += `<tr class="start-row"><td>Start</td>${ps.map((p) => `<td>${p.joinedRound ? `${p.start || 0}<small class="joined">joined R${p.joinedRound}</small>` : ""}</td>`).join("")}</tr>`;
     state.rounds.forEach((r, i) => {
       html += `<tr><td>${i + 1}</td>${ps.map((p) => {
         let cls = "";
@@ -800,7 +800,7 @@
     const cols = [...state.players.map((p) => ({ ...p, total: state.totals[p.id] })), ...lefts.map((p) => ({ ...p, gone: true }))];
     html += `<div class="grid-wrap"><table class="sg"><thead><tr><th class="rl">Round</th>` +
       cols.map((p) => `<th class="${p.gone ? "gone" : ""}">${esc(p.name)}</th>`).join("") + `</tr></thead><tbody>`;
-    if (cols.some((p) => p.start)) html += `<tr class="start-row"><th>Start</th>` + cols.map((p) => `<td>${p.start || ""}</td>`).join("") + `</tr>`;
+    if (cols.some((p) => p.joinedRound)) html += `<tr class="start-row"><th>Start</th>` + cols.map((p) => `<td>${p.joinedRound ? `${p.start || 0}<small class="joined">joined R${p.joinedRound}</small>` : ""}</td>`).join("") + `</tr>`;
     for (let i = 0; i < state.totalRounds; i++) {
       const r = state.rounds[i];
       const rowCls = r ? "" : i === done && !finished ? "now" : "later";

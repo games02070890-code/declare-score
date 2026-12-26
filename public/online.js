@@ -254,9 +254,11 @@ function renderApprovals() {
   $("ap-title").textContent = back ? `${req.name} wants to come back` : `${req.name} wants to join`;
   $("ap-text").textContent = back
     ? (wasLeft ? "They left earlier. Their score is kept and they play from the next deal." : "They are reconnecting from a new phone or browser. The old one will be signed out.")
-    : "They play from the next deal.";
-  $("ap-start-wrap").classList.toggle("hidden", back);
-  $("ap-start-hint").classList.toggle("hidden", back);
+    : `They play from round ${(S.round?.n || S.results.length) + 1}.`;
+  const between = S.status === "finished";
+  if (!back && between) $("ap-text").textContent = "They join the next game, starting at 0 like everyone else.";
+  $("ap-start-wrap").classList.toggle("hidden", back || between);
+  $("ap-start-hint").classList.toggle("hidden", back || between);
   $("ap-start").value = S.highest || 0;
   $("ap-start-hint").textContent = `Filled in with the highest total in the game (${S.highest || 0}). Lower it to help them catch up.`;
 }
@@ -502,6 +504,8 @@ function gridHtml() {
   sorted.forEach((p, i) => (place[p.id] = i && p.total === sorted[i - 1].total ? place[sorted[i - 1].id] : i + 1));
   const best = sorted[0]?.total;
   let h = `<table class="sg"><thead><tr><th class="rl">Round</th>${cols.map((p) => `<th class="${p.left ? "gone" : ""}">${esc(p.name)}</th>`).join("")}</tr></thead><tbody>`;
+  // late joiners: their starting score and the round they came in
+  if (cols.some((p) => p.joinedRound)) h += `<tr class="start-row"><th>Start</th>${cols.map((p) => `<td>${p.joinedRound ? `${p.start || 0}<small class="joined">joined R${p.joinedRound}</small>` : ""}</td>`).join("")}</tr>`;
   for (let i = 0; i < S.settings.rounds; i++) {
     const r = S.results[i];
     h += `<tr><th>Round ${i + 1}</th>${cols.map((p) => {

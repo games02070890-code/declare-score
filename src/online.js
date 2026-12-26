@@ -145,6 +145,7 @@ export class Table extends DurableObject {
         left: !!p.left,
         away: !!p.away,
         start: p.start || 0,
+        joinedRound: p.joinedRound || 0,
         waitNext: !!p.waitNext || !!(R && !R.order.includes(p.id)),
         net: p.left ? "off" : this.netOf(p.id, connected),
         cards: R && R.hands[p.id] ? R.hands[p.id].length : 0,
@@ -154,7 +155,7 @@ export class Table extends DurableObject {
       lastResult: s.status !== "playing" && s.results.length ? s.results[s.results.length - 1] : null,
       round: null,
       requests: pid && pid === s.hostId ? (s.requests || []).map((r) => ({ id: r.id, name: r.name, claim: r.claim })) : [],
-      highest: this.highest(),
+      highest: s.status === "finished" ? 0 : this.highest(),
     };
     if (R) {
       v.round = {
@@ -504,8 +505,11 @@ export class Table extends DurableObject {
           }
         } else {
           if (this.active().length >= MAX_PLAYERS) return fail("This table is full (8 players max).");
-          const start = Math.max(0, Math.min(5000, Math.round(Number(m.start) || 0)));
+          // between games (finished) there is nothing to catch up on: start at 0
+          const between = s.status === "finished";
+          const start = between ? 0 : Math.max(0, Math.min(5000, Math.round(Number(m.start) || 0)));
           p = { id: newId(), token: crypto.randomUUID(), name: req.name, timeouts: 0, away: false, left: false, start };
+          if (!between) p.joinedRound = (s.round?.n || s.results.length) + 1;
           s.players.push(p);
         }
         for (const w of this.ctx.getWebSockets()) {
@@ -589,6 +593,9 @@ export class Table extends DurableObject {
         if (!me || me.id !== s.hostId) return fail("Only the host can do that.");
         if (s.status !== "finished") return;
         if (this.active().length < 2) return fail("You need at least 2 players.");
+        // a fresh game: everyone back to 0, late starting scores don't carry over
+        for (const p of s.players) { delete p.start; delete p.joinedRound; delete p.waitNext; }
+        s.requests = [];
         s.results = [];
         s.dealer = -1;
         this.deal();

@@ -156,6 +156,7 @@ export class Table extends DurableObject {
       round: null,
       requests: pid && pid === s.hostId ? (s.requests || []).map((r) => ({ id: r.id, name: r.name, claim: r.claim })) : [],
       highest: s.status === "finished" ? 0 : this.highest(),
+      voice: pid ? this.voiceView() : { on: false, live: [], talking: [], muted: [] },
     };
     if (R) {
       v.round = {
@@ -192,6 +193,101 @@ export class Table extends DurableObject {
       this.send(ws, { type: "state", state: this.view(a.pid) });
     }
     this.presenceSig = this.presenceSignature();
+  }
+  // ---------- voice (Cloudflare Realtime). Who is sending is kept with each phone's connection. ----------
+  voiceView() {
+    const live = [], talking = [], muted = Object.keys(this.state.vmute || {});
+    for (const w of this.ctx.getWebSockets()) {
+      if (w === this.closing || w.readyState !== 1) continue;
+      const a = w.deserializeAttachment() || {};
+      if (!a.pid || !a.v?.live) continue;
+      const k = a.v.track.slice(-8), i = live.findIndex((l) => l.pid === a.pid);
+      if (i >= 0) live[i] = { pid: a.pid, k }; else live.push({ pid: a.pid, k });
+      if (a.v.talk && !muted.includes(a.pid) && !talking.includes(a.pid)) talking.push(a.pid);
+    }
+    return { on: !!(this.env.REALTIME_APP_ID && this.env.REALTIME_APP_SECRET), live, talking, muted };
+  }
+  broadcastVoice() {
+    const voice = this.voiceView();
+    for (const w of this.ctx.getWebSockets()) if (w !== this.closing && (w.deserializeAttachment() || {}).pid) this.send(w, { type: "voice", voice });
+  }
+  async rtc(method, path, body) {
+    const base = this.env.REALTIME_API_BASE || "https://rtc.live.cloudflare.com/v1";
+    const r = await fetch(`${base}/apps/${this.env.REALTIME_APP_ID}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${this.env.REALTIME_APP_SECRET}`, "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(10000),
+    });
+    const d = await r.json().catch(() => ({}));
+    const bad = d.errorCode || d.tracks?.find((t) => t.errorCode)?.errorCode;
+    if (!r.ok || bad) { console.log("voice", method, path.replace(/[0-9a-f]{16,}/g, "…"), r.status, bad || ""); throw new Error("voice failed"); }
+    return d;
+  }
+  async voice(ws, me, m) {
+    const reply = (o) => this.send(ws, { type: "voiceRes", rid: m.rid, ...o });
+    if (!me || !this.voiceView().on) return reply({ error: "Voice is not available." });
+    // a phone needs only a few calls: stop anything that loops
+    const now = Date.now();
+    this.voiceUse ||= new Map();
+    const use = (this.voiceUse.get(me.id) || []).filter((t) => now - t < 60000);
+    if (use.length > 150) return reply({ error: "Too many voice requests, wait a minute." });
+    use.push(now); this.voiceUse.set(me.id, use);
+    const mine = () => (ws.deserializeAttachment() || {}).v || {};
+    const patch = (v) => { const a = ws.deserializeAttachment() || {}; if (a.pid === me.id) ws.serializeAttachment({ ...a, v: { ...a.v, ...v } }); };
+    const sdp = typeof m.sdp === "string" && m.sdp.length < 40000 ? m.sdp : "";
+    try {
+      switch (m.op) {
+        case "sub": {
+          patch({ sub: (await this.rtc("POST", "/sessions/new")).sessionId });
+          return reply({ ok: true });
+        }
+        case "pull": {
+          const src = this.ctx.getWebSockets().map((w) => w.deserializeAttachment() || {}).find((a) => a.pid === m.pid && a.v?.live && a.v.track.slice(-8) === m.k);
+          if (!src || !mine().sub) return reply({ error: "gone" });
+          const d = await this.rtc("POST", `/sessions/${mine().sub}/tracks/new`, { tracks: [{ location: "remote", sessionId: src.v.pub, trackName: src.v.track }] });
+          return reply({ ok: true, sdp: d.sessionDescription.sdp, mid: d.tracks[0].mid });
+        }
+        case "answer": {
+          if (!sdp || !mine().sub) return reply({ error: "bad" });
+          await this.rtc("PUT", `/sessions/${mine().sub}/renegotiate`, { sessionDescription: { type: "answer", sdp } });
+          return reply({ ok: true });
+        }
+        case "publish": {
+          if (!sdp) return reply({ error: "bad" });
+          const track = "mic-" + newId();
+          const { sessionId } = await this.rtc("POST", "/sessions/new");
+          const d = await this.rtc("POST", `/sessions/${sessionId}/tracks/new`, { sessionDescription: { type: "offer", sdp }, tracks: [{ location: "local", mid: String(m.mid), trackName: track }] });
+          patch({ pub: sessionId, track, live: false, talk: false });
+          return reply({ ok: true, sdp: d.sessionDescription.sdp });
+        }
+        case "live":
+          if (!mine().track) return reply({ error: "bad" });
+          patch({ live: true });
+          break;
+        case "talk":
+          if (m.on && this.state.vmute?.[me.id]) return reply({ error: "The host has muted you", refused: true });
+          if (!!mine().talk === !!m.on) return reply({ ok: true });
+          patch({ talk: !!m.on });
+          break;
+        case "off":
+          patch({ live: false, talk: false });
+          break;
+        case "hostMute": {
+          if (me.id !== this.state.hostId || !this.player(m.pid)) return reply({ error: "Only the host can do that.", refused: true });
+          this.state.vmute ||= {};
+          if (m.on) this.state.vmute[m.pid] = 1; else delete this.state.vmute[m.pid];
+          await this.save();
+          break;
+        }
+        default:
+          return reply({ error: "bad" });
+      }
+      reply({ ok: true });
+      this.broadcastVoice();
+    } catch {
+      reply({ error: "Voice is having trouble." });
+    }
   }
   presenceSignature() {
     const c = this.connectedIds();
@@ -432,6 +528,8 @@ export class Table extends DurableObject {
         if (this.presenceSignature() !== this.presenceSig) this.broadcast();
         return;
       }
+      case "voice":
+        return this.voice(ws, me, m);
       case "peek": {
         ws.serializeAttachment({ peek: true });
         this.send(ws, { type: "state", state: this.view(null) });

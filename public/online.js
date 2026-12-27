@@ -1,7 +1,8 @@
 import { classifyDiscard, handValue, rankLabel, SUIT_SYMBOL, cardText } from "/online-rules.js";
 import { FACE } from "/faces.js";
-import * as sfx from "/sfx.js?v=7";
+import * as sfx from "/sfx.js?v=8";
 import * as fx from "/fx.js?v=4";
+import { createVoice } from "/voice.js?v=1";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "declare.online";
@@ -40,8 +41,93 @@ const idle = (fn, ms) => (window.requestIdleCallback ? requestIdleCallback(fn, {
 sfx.setMuted(soundMode === "off");
 idle(() => { sfx.preload(); applySound(); }, 1200);
 // phones may block sound until the first tap on this page: start it then
-const kick = () => { sfx.unlock(); if (soundMode === "all") sfx.startMusic(0.3); };
+const kick = () => { sfx.unlock(); voice.unlock(); if (soundMode === "all") sfx.startMusic(0.3); };
 ["pointerdown", "touchend", "keydown"].forEach((e) => window.addEventListener(e, kick, { passive: true }));
+
+// ---------- voice ----------
+const VOICE = "declare.voice";
+const voiceCalls = new Map();
+let voiceRid = 0;
+const voice = createVoice({
+  call(op, data = {}) {
+    return new Promise((resolve, reject) => {
+      if (!ws || ws.readyState !== 1) return reject(new Error("offline"));
+      const rid = ++voiceRid;
+      voiceCalls.set(rid, { resolve, reject });
+      setTimeout(() => { if (voiceCalls.delete(rid)) reject(new Error("timeout")); }, 25000);
+      ws.send(JSON.stringify({ ...data, type: "voice", op, rid }));
+    });
+  },
+  onChange: () => paintVoice(),
+  onProblem: (t) => toast(t, 4500),
+});
+window.__voice = voice;
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") { hiddenAt = Date.now(); voice.release(); }
+  else if (hiddenAt && Date.now() - hiddenAt > 15000 && S?.me) voice.resync(); // the phone paused it while away
+});
+for (const id of ["ptt", "ptt2"]) {
+  const b = $(id);
+  b.addEventListener("pointerdown", (e) => { if (e.button) return; e.preventDefault(); voice.hold(); });
+  b.addEventListener("contextmenu", (e) => e.preventDefault());
+  b.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); voice.hold(); } });
+  b.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") voice.release(); });
+}
+for (const e of ["pointerup", "pointercancel", "touchend", "touchcancel", "blur"]) window.addEventListener(e, () => voice.release());
+
+const MIC_OFF = `<span class="moff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 3l16 18"/></svg></span>`;
+function paintVoice() {
+  if (!S) return;
+  const on = voice.on && !!S.me, talk = on ? voice.talking() : [];
+  const mutedMe = on && voice.hostMuted(S.me);
+  for (const id of ["ptt", "ptt2"]) {
+    $(id).classList.toggle("hidden", !on);
+    $(id).className = `ptt ${on ? "" : "hidden"} ${voice.status === "talking" ? "live" : voice.status === "connecting" ? "wait" : ""} ${mutedMe ? "off" : ""}`;
+    $(id).querySelector("span").textContent = mutedMe ? "Muted by host" : voice.status === "talking" ? "Talking…" : voice.status === "connecting" ? "Connecting…" : "Hold to talk";
+  }
+  document.querySelectorAll("#t-opps .opp").forEach((el) => {
+    const pid = el.dataset.pid;
+    el.classList.toggle("talk", talk.includes(pid));
+    el.querySelectorAll(".wave,.moff").forEach((x) => x.remove());
+    if (talk.includes(pid)) el.insertAdjacentHTML("beforeend", `<span class="wave"><i></i><i></i><i></i><i></i></span>`);
+    else if (on && (voice.isQuiet(pid) || voice.hostMuted(pid))) el.insertAdjacentHTML("beforeend", MIC_OFF);
+  });
+  const names = talk.map(nameOf);
+  const line = voice.status === "talking" ? "Everyone can hear you. Let go to stop."
+    : names.length ? `🔊 ${names.length > 2 ? `${names.length} people are` : `${names.join(" and ")} ${names.length > 1 ? "are" : "is"}`} talking` : "";
+  const say = $("t-say");
+  say.textContent = line;
+  say.classList.toggle("hidden", !line);
+  if (line && !$("s-table").classList.contains("hidden")) { // on a full screen the glowing tile is enough
+    const a = say.getBoundingClientRect(), hit = (el) => { const b = el.getBoundingClientRect(); return a.top < b.bottom && a.bottom > b.top && a.left < b.right && a.right > b.left; };
+    if (hit($("t-msg")) || hit(document.querySelector("#s-table .piles"))) say.classList.add("hidden");
+  }
+  $("r-ptt-row").classList.toggle("hidden", !on);
+  $("r-say").textContent = names.length ? line : "";
+  sfx.duck(on && (talk.length > 0 || voice.status !== "idle"));
+  $("m-voice").classList.toggle("hidden", !voice.available);
+  document.querySelectorAll("[data-voice]").forEach((b) => b.classList.toggle("on", (b.dataset.voice === "1") === voice.on));
+  if (!$("sh-voice").classList.contains("hidden")) paintVoiceSheet();
+}
+document.querySelectorAll("[data-voice]").forEach((b) => (b.onclick = () => { store(VOICE, b.dataset.voice === "1" ? "on" : "off"); voice.setOn(b.dataset.voice === "1"); }));
+let voicePid = null;
+function paintVoiceSheet() {
+  $("v-name").textContent = nameOf(voicePid);
+  $("v-me-sub").textContent = `Only you stop hearing ${nameOf(voicePid)}`;
+  $("v-me").querySelector(".tg").classList.toggle("on", voice.isQuiet(voicePid));
+  $("v-all").classList.toggle("hidden", !isHost());
+  $("v-all").querySelector(".tg").classList.toggle("on", voice.hostMuted(voicePid));
+}
+$("t-opps").addEventListener("click", (e) => {
+  const pid = e.target.closest(".opp")?.dataset.pid;
+  if (!pid || !voice.on || S.players.find((p) => p.id === pid)?.left) return;
+  voicePid = pid;
+  $("sh-voice").classList.remove("hidden");
+  paintVoiceSheet();
+});
+$("v-me").onclick = () => voice.toggleQuiet(voicePid);
+$("v-all").onclick = () => send({ type: "voice", op: "hostMute", pid: voicePid, on: !voice.hostMuted(voicePid) });
 
 // ---------- screens ----------
 const SCREENS = ["s-create", "s-invite", "s-lobby", "s-table", "s-result"];
@@ -123,6 +209,9 @@ $("btn-join").addEventListener("click", () => {
 
 // ---------- connection ----------
 function connect(code) {
+  voice.reset(); // voice belongs to this connection, it is set up again after reconnecting
+  for (const [, p] of voiceCalls) p.reject(new Error("closed"));
+  voiceCalls.clear();
   if (ws) { ws.onclose = null; try { ws.close(); } catch {} }
   const proto = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(`${proto}://${location.host}/api/online/${code}/ws`);
@@ -158,7 +247,15 @@ function connect(code) {
       S = m.state;
       offset = S.serverNow - Date.now();
       render();
+      voice.update(S.voice, S.me);
       try { moments(prev, S); } catch (err) { console.warn(err); }
+    } else if (m.type === "voice") {
+      if (S) S.voice = m.voice;
+      voice.update(m.voice, S?.me);
+    } else if (m.type === "voiceRes") {
+      const p = voiceCalls.get(m.rid);
+      voiceCalls.delete(m.rid);
+      if (p) m.ok ? p.resolve(m) : p.reject(Object.assign(new Error(m.error), { name: m.refused ? "Refused" : "Error" }));
     } else if (m.type === "pong") {
       offset = m.serverNow - Date.now();
     } else if (m.type === "error") {
@@ -400,7 +497,7 @@ function renderTable() {
   newCardIds.clear();
   updateSelectionUI();
   const mine = me();
-  $("t-total").textContent = `You · total so far ${mine ? mine.total : 0} pts`;
+  $("t-total").textContent = `Your total: ${mine ? mine.total : 0}`;
   $("t-handval").textContent = `Hand now: ${handValue(hand)}`;
   $("t-mytimer").style.visibility = myTurn ? "visible" : "hidden";
   // Declare only appears once everyone has had their first turn
@@ -708,4 +805,4 @@ function moments(prev, cur) {
     }
   }
 }
-
+voice.setOn(load(VOICE) !== "off");

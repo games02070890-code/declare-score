@@ -1,10 +1,10 @@
 // Declare service worker: keeps the app's files on the phone so it opens instantly.
 // Pages always check for the newest version first; everything else loads from the phone
 // and refreshes quietly in the background. Live game traffic (/api) is never cached.
-const CACHE = "declare-v15";
+const CACHE = "declare-v16";
 const CORE = [
-  "/", "/online", "/style.css?v=20", "/app.js?v=24", "/online.css?v=8", "/online.js?v=14",
-  "/online-rules.js", "/faces.js", "/sfx.js?v=7", "/fx.js?v=4", "/vendor/qrcode.js",
+  "/", "/online", "/style.css?v=20", "/app.js?v=25", "/online.css?v=9", "/online.js?v=15",
+  "/online-rules.js", "/faces.js", "/sfx.js?v=8", "/voice.js?v=1", "/fx.js?v=4", "/vendor/qrcode.js",
   "/manifest.json", "/icon-192.png", "/apple-touch-icon.png?v=2",
   "/sounds/right-declare.mp3", "/sounds/game-winner.mp3?v=2", "/sounds/wrong-declare.mp3",
 ];

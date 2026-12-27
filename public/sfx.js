@@ -292,7 +292,8 @@ export function startMusic(volume = 0.35) {
     gain = c.createGain(); gain.gain.value = volume;
     srcNode.connect(gain).connect(master);
   } catch { el.volume = volume; }
-  music = { el, gain };
+  music = { el, gain, volume };
+  if (ducked) duck(true);
   // if the browser blocks it (no tap yet), allow a retry on the next tap
   el.play().catch(() => { if (music && music.el === el) music = null; });
 }
@@ -306,4 +307,12 @@ export function stopMusic() {
   } catch { el.pause(); }
 }
 export const musicOn = () => !!music;
+// music goes quiet while somebody is talking
+let ducked = false;
+export function duck(on) {
+  ducked = on;
+  if (!music) return;
+  const v = on ? music.volume * 0.06 : music.volume;
+  if (music.gain) music.gain.gain.setTargetAtTime(v, ctx.currentTime, on ? 0.08 : 0.5); else music.el.volume = v;
+}
 export const vibrate = (p) => { try { navigator.vibrate?.(p); } catch {} };

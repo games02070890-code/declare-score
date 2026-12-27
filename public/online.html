@@ -13,11 +13,12 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" sizes="180x180" />
   <title>Declare Online</title>
-  <link rel="stylesheet" href="/online.css?v=8" />
-  <link rel="modulepreload" href="/online.js?v=14" />
+  <link rel="stylesheet" href="/online.css?v=9" />
+  <link rel="modulepreload" href="/online.js?v=15" />
   <link rel="modulepreload" href="/online-rules.js" />
   <link rel="modulepreload" href="/faces.js" />
-  <link rel="modulepreload" href="/sfx.js?v=7" />
+  <link rel="modulepreload" href="/sfx.js?v=8" />
+  <link rel="modulepreload" href="/voice.js?v=1" />
   <link rel="modulepreload" href="/fx.js?v=4" />
   </head>
 <body>
@@ -90,12 +91,13 @@
         <div class="pile"><div class="open" id="t-open"></div><span id="t-openlabel"></span></div>
       </div>
       <div class="msg" id="t-msg"></div>
+      <div class="say hidden" id="t-say"></div>
     </div>
     <div class="me">
       <div class="mytimer" id="t-mytimer"><span>Your time</span><div class="tbar"><div class="fill" id="t-fill"></div></div><b id="t-secs"></b></div>
       <div class="hand" id="t-hand"></div>
       <div class="hint-y" id="t-hint"></div>
-      <div class="tot"><span id="t-total"></span><span id="t-handval"></span></div>
+      <div class="tot"><span id="t-total"></span><button class="ptt hidden" id="ptt" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Hold to talk</span></button><span id="t-handval"></span></div>
       <div class="acts">
         <button class="btn outline" id="btn-declare">Declare</button>
         <button class="btn yellow" id="btn-discard">Discard</button>
@@ -117,6 +119,7 @@
       <div class="msg center" id="r-next"></div>
     </div>
     <div class="me">
+      <div class="ptt-row hidden" id="r-ptt-row"><button class="ptt hidden" id="ptt2" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Hold to talk</span></button><span id="r-say"></span></div>
       <div class="acts">
         <button class="btn light" id="btn-board">Full scoreboard</button>
         <button class="btn yellow hidden" id="btn-next">Next round now</button>
@@ -138,12 +141,22 @@
     <div id="m-host" class="hidden"><p class="dim small">Players: hand over hosting or remove someone who left</p><div class="plist" id="m-players"></div></div>
     <div class="snd-row"><span class="dim small">Sound</span>
       <button class="pill" data-snd="all">🔊 All + music</button><button class="pill" data-snd="fx">🔈 Effects</button><button class="pill" data-snd="off">🔇 Mute</button></div>
+    <div class="snd-row hidden" id="m-voice"><span class="dim small">Voice chat</span>
+      <button class="pill" data-voice="1">🎙 On</button><button class="pill" data-voice="0">Off</button></div>
     <button class="btn outline hidden" id="m-unstart">Back to waiting room</button>
     <button class="btn ghost btn-leave">Leave game</button>
     <button class="btn light" data-close>Close</button>
     <details class="credits"><summary>Credits</summary>
       <p>Air horn by Jurij, crowd cheer and applause by DRAGON-STUDIO, victory fanfare by Giovanni Rapiti, losing horn by u_l5xum8z250, party music by Aleksandar Curcic. All from Pixabay.</p>
     </details>
+  </div></div>
+
+  <!-- tap a player: voice options -->
+  <div id="sh-voice" class="sheet hidden"><div class="sheet-card">
+    <h3 id="v-name"></h3>
+    <button class="vrow" id="v-me" type="button"><span>Mute for me<small id="v-me-sub"></small></span><i class="tg"></i></button>
+    <button class="vrow" id="v-all" type="button"><span>Mute for everyone<small>Host only</small></span><i class="tg"></i></button>
+    <button class="btn light" data-close>Close</button>
   </div></div>
 
   <!-- game already going: who are you? -->
@@ -180,6 +193,6 @@
     <button class="btn outline" data-close>Got it</button>
   </div></div>
 
-  <script type="module" src="/online.js?v=14"></script>
+  <script type="module" src="/online.js?v=15"></script>
 </body>
 </html>
